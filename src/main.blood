@@ -8,6 +8,7 @@ pub enum AppMsg {
     SelectTab(u64)
     CloseTab(u64)
     SetTransparent(bool)
+    SetLayout(tinyterm.session.Layout)
 }
 
 pub struct BloodyApp {
@@ -52,6 +53,9 @@ impl ui.App<AppMsg> for BloodyApp {
             pad: ui.Insets.xy(4.0, 2.0),
             font: small,
         })
+        let icon_base = ui.Style { radius: 4.0, pad: ui.Insets.xy(5.0, 0.0), font: ui.Font { size_pt: 15.0 } }
+        let icon = v.style(ui.Style { bg: .Some(shade(t, 0.10, 1.0)), color: .Some(muted_fg), ..icon_base })
+        let icon_lit = v.style(ui.Style { bg: .Some(shade(t, 0.30, 1.0)), color: .Some(text_fg), ..icon_base })
         let clip_style = v.style(ui.Style { clip_children: true })
 
         v.col("root", ui.Box { w: .Fill, h: .Fill }) { mut v =>
@@ -81,6 +85,17 @@ impl ui.App<AppMsg> for BloodyApp {
                 }
                 if !s.notice.is_empty() {
                     v.text("notice", s.notice.clone(), btn_style)
+                }
+                // Show every terminal at once; the lit button goes back to tabs.
+                let layouts: [(str, tinyterm.session.Layout); 3] = [
+                    ("\u{25A5}", .SideBySide),
+                    ("\u{25A4}", .Stacked),
+                    ("\u{25A6}", .Grid),
+                ]
+                for l in layouts {
+                    let lit = s.session.layout == l.1
+                    let next: tinyterm.session.Layout = if lit { .Tabs } else { l.1 }
+                    v.button_styled("layout_${l.0}", l.0, if lit { icon_lit } else { icon }, AppMsg.SetLayout(next))
                 }
                 let on = s.session.bg_alpha < 1.0
                 let mark = if on { "\u{2611}" } else { "\u{2610}" }
@@ -407,6 +422,7 @@ pub fn main() -> u8 {
         let shown_id: u64 = 0u64
         let shown_title = ""
         let shown_panes: u64 = 0u64
+        let shown_layout: tinyterm.session.Layout = .Tabs
         app.session.view_w = win_w
         app.session.view_h = win_h - tinyterm.session.TAB_BAR_H_PT
 
@@ -478,7 +494,8 @@ pub fn main() -> u8 {
                                     let ai = app.session.active
                                     close_live_pane(mut app, mut ptys, ai)
                                 }
-                                .Split(dir) => launch_cmd(mut app, mut ptys, .Some(dir))
+                                // With every terminal on screen, a new one simply joins them.
+                                .Split(dir) => launch_cmd(mut app, mut ptys, if app.session.layout == .Tabs { .Some(dir) } else { .None })
                                 // With no pane that way the key goes to the program (Alt+Left etc).
                                 .FocusPane(dir) => { handled = app.session.focus_dir(dir) }
                                 .Paste => {
@@ -587,6 +604,7 @@ pub fn main() -> u8 {
                             close_live_pane(mut app, mut ptys, i)
                         }
                     }
+                    .SetLayout(l) => { app.session.layout = l }
                     .SetTransparent(on) => {
                         app.config.transparent = on
                         apply_look(mut app, sh)
@@ -599,8 +617,9 @@ pub fn main() -> u8 {
             // Follow focus, layout and title changes from any of the steps above
             let n_panes = app.session.panes.len()
             let active_id = if n_panes > 0u64 { app.session.panes[app.session.active].id } else { 0u64 }
-            if active_id != shown_id || n_panes != shown_panes {
-                if n_panes != shown_panes {
+            let relayout = n_panes != shown_panes || app.session.layout != shown_layout
+            if active_id != shown_id || relayout {
+                if relayout {
                     apply_viewport_resize(mut app, mut ptys, mut sh, cur_w, cur_h, now_ns)
                 }
                 for i in 0u64..n_panes {
@@ -614,6 +633,7 @@ pub fn main() -> u8 {
                 }
                 shown_id = active_id
                 shown_panes = n_panes
+                shown_layout = app.session.layout
                 any_dirty = true
             }
             let title = app.session.active_title()

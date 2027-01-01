@@ -15,6 +15,11 @@ pub const MIN_PANE_ROWS: u64 = 4u64
 @derive(Copy, Eq, Show)
 pub enum Dir { Left, Right, Up, Down }
 
+/// `Tabs` shows one tab at a time. The others show every open terminal at once, leaving the tabs
+/// and their splits as they are for when `Tabs` comes back.
+@derive(Copy, Eq, Show)
+pub enum Layout { Tabs, SideBySide, Stacked, Grid }
+
 @derive(Copy, Eq, Show)
 pub enum ShortcutAction {
     NewShellTab
@@ -105,6 +110,7 @@ pub struct TerminalSession {
     pub cols: u64
     pub font_size_pt: f32
     pub metrics: ui.terminal.CellMetrics
+    pub layout: Layout
     pub view_w: f32
     pub view_h: f32
     pub theme: ui.terminal.Theme
@@ -138,6 +144,7 @@ pub fn TerminalSession.new(rows: u64, cols: u64) -> TerminalSession {
         cols: c,
         font_size_pt: DEFAULT_FONT_PT,
         metrics: m,
+        layout: .Tabs,
         view_w: c.to_f32() * m.cell_w + m.pad_x * 2.0,
         view_h: r.to_f32() * m.cell_h + m.pad_y * 2.0,
         theme: ui.terminal.Theme.dark(),
@@ -169,7 +176,7 @@ pub fn TerminalSession.tab_pane(s: TerminalSession, tab: u64) -> Option<u64> {
 }
 
 pub fn TerminalSession.is_visible(s: TerminalSession, idx: u64) -> bool {
-    idx < s.panes.len() && s.panes[idx].tab == s.panes[s.active].tab
+    idx < s.panes.len() && (s.layout != .Tabs || s.panes[idx].tab == s.panes[s.active].tab)
 }
 
 pub fn TerminalSession.focus(mut s: TerminalSession, idx: u64) {
@@ -368,10 +375,44 @@ pub fn TerminalSession.prev_tab(mut s: TerminalSession) {
     step_tab(mut s, true)
 }
 
+/// Cell `at` of `n` in rows of up to `cols`. A short last row stretches to the full width.
+priv fn grid_cell(at: u64, n: u64, cols: u64) -> ui.Rect {
+    let rows = (n + cols - 1u64) / cols
+    let row = at / cols
+    let in_row = std.num.min(cols, n - row * cols)
+    let w = 1.0 / in_row.to_f32()
+    let h = 1.0 / rows.to_f32()
+    ui.Rect { x: (at % cols).to_f32() * w, y: row.to_f32() * h, w: w, h: h }
+}
+
+/// Where a pane is shown now, as fractions of the tab area.
+pub fn TerminalSession.shown_rect(s: TerminalSession, idx: u64) -> ui.Rect {
+    if s.layout == .Tabs {
+        return s.panes[idx].rect
+    }
+    // Same order as the tab bar.
+    let n = s.panes.len()
+    let at: u64 = 0u64
+    for i in 0u64..n {
+        if s.panes[i].tab < s.panes[idx].tab || (s.panes[i].tab == s.panes[idx].tab && i < idx) { at += 1u64 }
+    }
+    // With too many terminals for one row or column, a grid keeps them readable.
+    let each = s.metrics.grid_for(s.view_w / n.to_f32(), s.view_h / n.to_f32())
+    if s.layout == .SideBySide && each.cols >= MIN_PANE_COLS {
+        return grid_cell(at, n, n)
+    }
+    if s.layout == .Stacked && each.rows >= MIN_PANE_ROWS {
+        return grid_cell(at, n, 1u64)
+    }
+    let cols: u64 = 1u64
+    while cols * cols < n { cols += 1u64 }
+    grid_cell(at, n, cols)
+}
+
 /// Visible pane under a point given as fractions of the tab area.
 priv fn pane_at_fraction(s: TerminalSession, x: f32, y: f32) -> Option<u64> {
     for i in 0u64..s.panes.len() {
-        let r = s.panes[i].rect
+        let r = s.shown_rect(i)
         if s.is_visible(i) && x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h { return .Some(i) }
     }
     .None
@@ -387,7 +428,7 @@ pub fn TerminalSession.focus_dir(mut s: TerminalSession, dir: Dir) -> bool {
     if s.panes.len() == 0u64 {
         return false
     }
-    let r = s.panes[s.active].rect
+    let r = s.shown_rect(s.active)
     let cx = r.x + r.w / 2.0
     let cy = r.y + r.h / 2.0
     let hit = match dir {
@@ -405,10 +446,10 @@ pub fn TerminalSession.focus_dir(mut s: TerminalSession, dir: Dir) -> bool {
 
 /// A pane's place in the tab area in points, on whole points so its text stays sharp.
 pub fn TerminalSession.pane_px(s: TerminalSession, idx: u64) -> ui.Rect {
-    let r = s.panes[idx].rect
-    let x = (r.x * s.view_w).floor()
-    let y = (r.y * s.view_h).floor()
-    ui.Rect { x: x, y: y, w: ((r.x + r.w) * s.view_w).floor() - x, h: ((r.y + r.h) * s.view_h).floor() - y }
+    let r = s.shown_rect(idx)
+    let x = (r.x * s.view_w).round()
+    let y = (r.y * s.view_h).round()
+    ui.Rect { x: x, y: y, w: ((r.x + r.w) * s.view_w).round() - x, h: ((r.y + r.h) * s.view_h).round() - y }
 }
 
 pub fn TerminalSession.set_look(

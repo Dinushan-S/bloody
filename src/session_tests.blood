@@ -338,3 +338,42 @@ test "tab names are short" {
     assert(short_title("Windows PowerShell") == "Windows PowerShell")
     assert(short_title("\u{2733} Fix the login page and its tests") == "\u{2733} Fix the login page a\u{2026}")
 }
+
+test "layouts show every terminal at once and give the tabs back" {
+    let s = TerminalSession.new(40u64, 160u64)
+    let _ = s.open_tab("a")
+    let _ = s.open_tab("b")
+    let _ = s.split("b2", .Right)
+    let _ = s.open_tab("c")
+    let _ = s.switch_tab(0u64)
+    assert(!s.is_visible(1u64))
+
+    s.layout = .SideBySide
+    for i in 0u64..4u64 { assert(s.is_visible(i)) }
+    assert(s.shown_rect(3u64) == ui.Rect { x: 0.75, y: 0.0, w: 0.25, h: 1.0 })
+    assert(s.focus_dir(.Right))
+    assert(s.active_title() == "b")
+    s.layout = .Stacked
+    assert(s.shown_rect(0u64) == ui.Rect { x: 0.0, y: 0.0, w: 1.0, h: 0.25 })
+    s.layout = .Grid
+    assert(s.shown_rect(3u64) == ui.Rect { x: 0.5, y: 0.5, w: 0.5, h: 0.5 })
+
+    // Three in a grid: the last one takes the whole bottom row.
+    assert(s.close_pane(0u64))
+    assert(s.shown_rect(2u64) == ui.Rect { x: 0.0, y: 0.5, w: 1.0, h: 0.5 })
+    // Pixels meet with no gap or overlap, whatever the window width.
+    s.layout = .SideBySide
+    for w in 900u64..960u64 {
+        s.view_w = w.to_f32()
+        let (p, q, r) = (s.pane_px(0u64), s.pane_px(1u64), s.pane_px(2u64))
+        assert(p.x == 0.0 && p.x + p.w == q.x && q.x + q.w == r.x && r.x + r.w == s.view_w)
+    }
+
+    // Too narrow for a row: falls back to the grid.
+    s.view_w = 300.0
+    assert(s.shown_rect(2u64).y == 0.5)
+
+    s.layout = .Tabs
+    assert(s.shown_rect(1u64) == ui.Rect { x: 0.5, y: 0.0, w: 0.5, h: 1.0 })
+    assert(!s.is_visible(2u64))
+}
