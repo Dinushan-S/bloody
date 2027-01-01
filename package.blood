@@ -2,10 +2,15 @@ Package {
     name: "tinyterm"
     version: "0.1.0"
     entry: "tinyterm.main.main"
-    ffi: Ffi { symbols: ["SetEnvironmentVariableA"] }
+    ffi: Ffi {
+        symbols: ["SetEnvironmentVariableA"]
+        // Opens as a window only, with no console behind it.
+        windows: Link { ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"] }
+    }
     windows: Windows {
-        product: "TinyTerm"
-        description: "Lightweight multi-tab Windows terminal for AI coding agents"
+        icon: "bloody.ico"
+        product: "Bloody"
+        description: "Bloody"
     }
     deps: [
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }

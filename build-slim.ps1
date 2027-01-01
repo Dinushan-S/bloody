@@ -42,7 +42,7 @@ if (-not (Test-Path (Join-Path $work 'patched'))) {
 # Separate source copy and cache, so the repo's package.lock and the shared cache stay stock.
 if (Test-Path $app) { Remove-Item $app -Recurse -Force }
 New-Item -ItemType Directory $app | Out-Null
-Copy-Item (Join-Path $PSScriptRoot 'src'), (Join-Path $PSScriptRoot 'package.blood') $app -Recurse
+Copy-Item (Join-Path $PSScriptRoot 'src'), (Join-Path $PSScriptRoot 'package.blood'), (Join-Path $PSScriptRoot 'bloody.ico') $app -Recurse
 $old = $env:BLOOD_PKG_OFFICIAL_REPO, $env:BLOOD_PKG_CACHE
 Push-Location $app
 try {
