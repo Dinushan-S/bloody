@@ -2,9 +2,10 @@
 # Trade-off: the smaller glyph atlas drops characters somewhere between 1,000 and 2,000
 # different ones on screen at once (13 pt); the limit is lower at bigger zoom.
 # Plain `blood build` still works and uses the stock library.
-# On a Blood upgrade: change $tag. The script stops if a patched line no longer matches.
+# On a Blood upgrade: change $tag and $commit (package.lock lists the new commit). The script stops if a patched line no longer matches.
 $ErrorActionPreference = 'Stop'
 $tag = 'v0.0.30'
+$commit = 'c28f09053cb2fdabfd3bd6ee6aa8222ad3614309' # tags can be moved, commits cannot
 # Blood refuses a package cache inside the project, so the work folder lives here.
 $work = Join-Path $env:LOCALAPPDATA "bloody-slim\$tag"
 $lib = Join-Path $work 'blood'
@@ -23,8 +24,10 @@ if (-not (Test-Path (Join-Path $work 'patched'))) {
     if (Test-Path $work) { Remove-Item $work -Recurse -Force }
     New-Item -ItemType Directory $work | Out-Null
     Invoke-Native { git -c advice.detachedHead=false clone -q --depth 1 --no-checkout --branch $tag https://github.com/anomalyco/blood.git $lib }
+    $got = git -C $lib rev-parse "$tag^{commit}"
+    if ($got -ne $commit) { throw "$tag is $got, expected $commit. Not building." }
     Invoke-Native { git -C $lib sparse-checkout set pkg/ui/win }
-    Invoke-Native { git -C $lib -c advice.detachedHead=false checkout -q $tag }
+    Invoke-Native { git -C $lib -c advice.detachedHead=false checkout -q $commit }
     foreach ($p in $patches) {
         $file = Join-Path $lib $p[0]
         $text = [IO.File]::ReadAllText($file)
