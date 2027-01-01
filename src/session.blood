@@ -1,43 +1,59 @@
 namespace tinyterm.session
 
 pub const DEFAULT_SCROLLBACK: u64 = 5000u64
-pub const MAX_TABS: u64 = 16u64
+/// Terminals open at once, counting every split.
+pub const MAX_PANES: u64 = 16u64
 pub const DEFAULT_FONT_PT: f32 = 13.0
 pub const MIN_FONT_PT: f32 = 9.0
 pub const MAX_FONT_PT: f32 = 28.0
-pub const TAB_BAR_H_PT: f32 = 34.0
+pub const TAB_BAR_H_PT: f32 = 26.0
+pub const MAX_TITLE_BYTES: u64 = 24u64
+/// Smallest pane a split may leave behind.
+pub const MIN_PANE_COLS: u64 = 20u64
+pub const MIN_PANE_ROWS: u64 = 4u64
+
+@derive(Copy, Eq, Show)
+pub enum Dir { Left, Right, Up, Down }
 
 @derive(Copy, Eq, Show)
 pub enum ShortcutAction {
     NewShellTab
-    CloseActiveTab
+    ClosePane
+    Split(Dir)
+    FocusPane(Dir)
     NextTab
     PrevTab
     SelectTab(u64)
-    LaunchAgent(u8)
     ZoomIn
     ZoomOut
     ZoomReset
 }
 
-/// Pure keyboard shortcut decoder for tab management, agent launcher, and font zoom.
+/// Pure keyboard shortcut decoder for tabs, split panes, and font zoom.
 pub fn match_shortcut(key: vt.Key, mods: vt.KeyMods) -> Option<ShortcutAction> {
-    if !mods.ctrl {
-        return .None
-    }
-    if mods.alt && !mods.shift {
+    if mods.alt && !mods.ctrl && mods.shift {
         return match key {
-            .Char(0x31u32) => .Some(.LaunchAgent(1u8))
-            .Char(0x32u32) => .Some(.LaunchAgent(2u8))
-            .Char(0x33u32) => .Some(.LaunchAgent(3u8))
-            .Char(0x34u32) => .Some(.LaunchAgent(4u8))
+            .Char(0x2Bu32) | .Char(0x3Du32) => .Some(.Split(.Right))
+            .Char(0x2Du32) | .Char(0x5Fu32) => .Some(.Split(.Down))
             _ => .None
         }
+    }
+    if mods.alt && !mods.ctrl {
+        return match key {
+            .Left => .Some(.FocusPane(.Left))
+            .Right => .Some(.FocusPane(.Right))
+            .Up => .Some(.FocusPane(.Up))
+            .Down => .Some(.FocusPane(.Down))
+            _ => .None
+        }
+    }
+    if !mods.ctrl {
+        return .None
     }
     if mods.shift && !mods.alt {
         return match key {
             .Char(0x54u32) | .Char(0x74u32) => .Some(.NewShellTab)
-            .Char(0x57u32) | .Char(0x77u32) => .Some(.CloseActiveTab)
+            .Char(0x57u32) | .Char(0x77u32) => .Some(.ClosePane)
             .Tab => .Some(.PrevTab)
             .Char(0x2Bu32) | .Char(0x3Du32) => .Some(.ZoomIn)
             _ => .None
@@ -64,24 +80,33 @@ pub fn match_shortcut(key: vt.Key, mods: vt.KeyMods) -> Option<ShortcutAction> {
     .None
 }
 
-/// One terminal tab's pure state (zero OS I/O; drives `ui.terminal.PaneState`).
-pub struct TabModel {
+/// One terminal. Panes with the same `tab` share that tab's area.
+pub struct PaneModel {
     pub id: u64
-    pub label: str
+    pub tab: u64
+    /// Position inside the tab, as fractions of its area (the whole tab is 0, 0, 1, 1).
+    pub rect: ui.Rect
+    /// The pane its tab returns to when selected.
+    pub focused: bool
     pub title: str
     pub pane: ui.terminal.PaneState
-    pub alive: bool
 }
 
 /// Top-level testable seam: raw PTY bytes + UI/key events in -> viewport state + actions out.
 pub struct TerminalSession {
-    pub tabs: Vec<TabModel>
+    pub panes: Vec<PaneModel>
+    /// Index into `panes` of the one receiving the keyboard.
     pub active: u64
     pub next_id: u64
     pub rows: u64
     pub cols: u64
     pub font_size_pt: f32
     pub metrics: ui.terminal.CellMetrics
+    pub view_w: f32
+    pub view_h: f32
+    pub theme: ui.terminal.Theme
+    pub theme_kind: ui.terminal.ThemeKind
+    pub bg_alpha: f32
 }
 
 priv fn metrics_for_font(font_pt: f32) -> ui.terminal.CellMetrics {
@@ -101,23 +126,62 @@ priv fn metrics_for_font(font_pt: f32) -> ui.terminal.CellMetrics {
 pub fn TerminalSession.new(rows: u64, cols: u64) -> TerminalSession {
     let r = if rows < 2u64 { 24u64 } else { rows }
     let c = if cols < 2u64 { 80u64 } else { cols }
+    let m = metrics_for_font(DEFAULT_FONT_PT)
     TerminalSession {
-        tabs: [],
+        panes: [],
         active: 0u64,
         next_id: 1u64,
         rows: r,
         cols: c,
         font_size_pt: DEFAULT_FONT_PT,
-        metrics: metrics_for_font(DEFAULT_FONT_PT),
+        metrics: m,
+        view_w: c.to_f32() * m.cell_w + m.pad_x * 2.0,
+        view_h: r.to_f32() * m.cell_h + m.pad_y * 2.0,
+        theme: ui.terminal.Theme.dark(),
+        theme_kind: .Dark,
+        bg_alpha: 1.0,
     }
 }
 
-pub fn TerminalSession.tab_count(s: TerminalSession) -> u64 {
-    s.tabs.len()
+/// Tab ids in the order the tabs were opened.
+pub fn TerminalSession.tab_ids(s: TerminalSession) -> Vec<u64> {
+    let ids: Vec<u64> = []
+    for p in s.panes {
+        if !ids.contains(p.tab) { ids.push(p.tab) }
+    }
+    ids.sort()
+    ids
 }
 
-pub fn TerminalSession.open_tab(mut s: TerminalSession, label: str) -> Option<u64> {
-    if s.tabs.len() >= MAX_TABS {
+pub fn TerminalSession.tab_count(s: TerminalSession) -> u64 {
+    s.tab_ids().len()
+}
+
+/// The pane that stands for a tab: the one last focused in it.
+pub fn TerminalSession.tab_pane(s: TerminalSession, tab: u64) -> Option<u64> {
+    for i in 0u64..s.panes.len() {
+        if s.panes[i].tab == tab && s.panes[i].focused { return .Some(i) }
+    }
+    .None
+}
+
+pub fn TerminalSession.is_visible(s: TerminalSession, idx: u64) -> bool {
+    idx < s.panes.len() && s.panes[idx].tab == s.panes[s.active].tab
+}
+
+pub fn TerminalSession.focus(mut s: TerminalSession, idx: u64) {
+    if idx >= s.panes.len() {
+        return
+    }
+    let tab = s.panes[idx].tab
+    for i in 0u64..s.panes.len() {
+        if s.panes[i].tab == tab { s.panes[i].focused = i == idx }
+    }
+    s.active = idx
+}
+
+priv fn add_pane(mut s: TerminalSession, label: str, tab: Option<u64>, rect: ui.Rect) -> Option<u64> {
+    if s.panes.len() >= MAX_PANES {
         return .None
     }
     let id = s.next_id
@@ -125,63 +189,237 @@ pub fn TerminalSession.open_tab(mut s: TerminalSession, label: str) -> Option<u6
     let pane = ui.terminal.PaneState.with_scrollback(
         s.rows,
         s.cols,
-        .Dark,
+        s.theme_kind,
         DEFAULT_SCROLLBACK,
         .Other,
     )
+    pane.set_custom_theme(move s.theme.clone(), s.theme_kind)
+    pane.bg_alpha = s.bg_alpha
     pane.set_metrics(s.metrics, s.font_size_pt)
-    let tab = TabModel {
+    let idx = s.panes.len()
+    s.panes.push(PaneModel {
         id: id,
-        label: label.clone(),
+        tab: tab ?? id,
+        rect: rect,
+        focused: false,
         title: label.clone(),
         pane: move pane,
-        alive: true,
-    }
-    let idx = s.tabs.len()
-    s.tabs.push(move tab)
-    s.active = idx
+    })
+    s.focus(idx)
     .Some(idx)
 }
 
-pub fn TerminalSession.close_tab(mut s: TerminalSession, idx: u64) -> bool {
-    if idx >= s.tabs.len() {
+pub fn TerminalSession.open_tab(mut s: TerminalSession, label: str) -> Option<u64> {
+    add_pane(mut s, label, .None, ui.Rect { x: 0.0, y: 0.0, w: 1.0, h: 1.0 })
+}
+
+/// False when there is no pane to split, no free slot, or the halves would be too small to use.
+pub fn TerminalSession.can_split(s: TerminalSession, dir: Dir) -> bool {
+    if s.panes.len() == 0u64 || s.panes.len() >= MAX_PANES {
         return false
     }
-    let next_tabs: Vec<TabModel> = []
+    let px = s.pane_px(s.active)
+    let sideways = dir is .Left | .Right
+    let g = s.metrics.grid_for(if sideways { px.w / 2.0 } else { px.w }, if sideways { px.h } else { px.h / 2.0 })
+    g.cols >= MIN_PANE_COLS && g.rows >= MIN_PANE_ROWS
+}
+
+/// Halves the active pane and opens a new one in the right or bottom half.
+pub fn TerminalSession.split(mut s: TerminalSession, label: str, dir: Dir) -> Option<u64> {
+    if !s.can_split(dir) {
+        return .None
+    }
+    let r = s.panes[s.active].rect
+    let tab = s.panes[s.active].tab
+    let (keep, fresh) = if dir is .Left | .Right {
+        let w = r.w / 2.0
+        (ui.Rect { x: r.x, y: r.y, w: w, h: r.h }, ui.Rect { x: r.x + w, y: r.y, w: w, h: r.h })
+    } else {
+        let h = r.h / 2.0
+        (ui.Rect { x: r.x, y: r.y, w: r.w, h: h }, ui.Rect { x: r.x, y: r.y + h, w: r.w, h: h })
+    }
+    s.panes[s.active].rect = keep
+    add_pane(mut s, label, .Some(tab), fresh)
+}
+
+/// Grows the neighbours that exactly cover one side of pane `idx` over its area. Panes only come
+/// from halving, so such a side always exists and the fractions compare exactly.
+priv fn fill_gap(mut s: TerminalSession, idx: u64) -> Option<u64> {
+    let r = s.panes[idx].rect
+    let tab = s.panes[idx].tab
+    let sides: [Dir; 4] = [.Left, .Right, .Up, .Down]
+    for side in sides {
+        let sideways = side is .Left | .Right
+        let hits: Vec<u64> = []
+        let covered: f32 = 0.0
+        for i in 0u64..s.panes.len() {
+            if i == idx || s.panes[i].tab != tab { continue }
+            let n = s.panes[i].rect
+            let touches = match side {
+                .Left => n.x + n.w == r.x
+                .Right => n.x == r.x + r.w
+                .Up => n.y + n.h == r.y
+                .Down => n.y == r.y + r.h
+            }
+            let inside = if sideways {
+                n.y >= r.y && n.y + n.h <= r.y + r.h
+            } else {
+                n.x >= r.x && n.x + n.w <= r.x + r.w
+            }
+            if touches && inside {
+                hits.push(i)
+                covered += if sideways { n.h } else { n.w }
+            }
+        }
+        if hits.len() == 0u64 || covered != (if sideways { r.h } else { r.w }) { continue }
+        for i in hits {
+            let n = s.panes[i].rect
+            s.panes[i].rect = if sideways {
+                ui.Rect { x: std.num.min(n.x, r.x), y: n.y, w: n.w + r.w, h: n.h }
+            } else {
+                ui.Rect { x: n.x, y: std.num.min(n.y, r.y), w: n.w, h: n.h + r.h }
+            }
+        }
+        return .Some(s.panes[hits[0u64]].id)
+    }
+    .None
+}
+
+priv fn index_of(s: TerminalSession, id: u64) -> u64 {
+    for i in 0u64..s.panes.len() {
+        if s.panes[i].id == id { return i }
+    }
+    0u64
+}
+
+/// Closes one pane. Its neighbours take the space; the tab goes away with its last pane.
+pub fn TerminalSession.close_pane(mut s: TerminalSession, idx: u64) -> bool {
+    if idx >= s.panes.len() {
+        return false
+    }
+    let active_id = s.panes[s.active].id
+    let gone_id = s.panes[idx].id
+    let gone_tab = s.panes[idx].tab
+    let was_focused = s.panes[idx].focused
+    let heir = fill_gap(mut s, idx)
+
+    let next_panes: Vec<PaneModel> = []
     let i: u64 = 0u64
-    let old = std.mem.take(mut s.tabs)
-    for t in move old {
+    let old = std.mem.take(mut s.panes)
+    for p in move old {
         if i != idx {
-            next_tabs.push(move t)
+            next_panes.push(move p)
         }
         i += 1u64
     }
-    s.tabs = move next_tabs
-    if s.tabs.len() == 0u64 {
-        s.active = 0u64
-    } else if s.active >= s.tabs.len() {
-        s.active = s.tabs.len() - 1u64
+    s.panes = move next_panes
+    s.active = 0u64
+    if s.panes.len() == 0u64 {
+        return true
+    }
+    if was_focused && heir is .Some(h) {
+        let at = index_of(s, h)
+        s.focus(at)
+    }
+    if gone_id != active_id {
+        s.active = index_of(s, active_id)
+    } else if heir is .None {
+        // The whole tab is gone: show the next one, or the last.
+        let ids = s.tab_ids()
+        let next = ids[ids.len() - 1u64]
+        for t in ids {
+            if t > gone_tab { next = t; break }
+        }
+        s.active = s.tab_pane(next) ?? 0u64
     }
     true
 }
 
-pub fn TerminalSession.switch_tab(mut s: TerminalSession, idx: u64) -> bool {
-    if idx >= s.tabs.len() {
+/// Shows the `n`th tab (0-based).
+pub fn TerminalSession.switch_tab(mut s: TerminalSession, n: u64) -> bool {
+    let ids = s.tab_ids()
+    if n >= ids.len() {
         return false
     }
-    s.active = idx
+    s.active = s.tab_pane(ids[n]) ?? 0u64
     true
+}
+
+priv fn step_tab(mut s: TerminalSession, back: bool) {
+    let ids = s.tab_ids()
+    if ids.len() < 2u64 {
+        return
+    }
+    let at: u64 = 0u64
+    for i in 0u64..ids.len() {
+        if ids[i] == s.panes[s.active].tab { at = i }
+    }
+    let _ = s.switch_tab((at + (if back { ids.len() - 1u64 } else { 1u64 })) % ids.len())
 }
 
 pub fn TerminalSession.next_tab(mut s: TerminalSession) {
-    if s.tabs.len() > 1u64 {
-        s.active = (s.active + 1u64) % s.tabs.len()
-    }
+    step_tab(mut s, false)
 }
 
 pub fn TerminalSession.prev_tab(mut s: TerminalSession) {
-    if s.tabs.len() > 1u64 {
-        s.active = (s.active + s.tabs.len() - 1u64) % s.tabs.len()
+    step_tab(mut s, true)
+}
+
+/// Visible pane under a point given as fractions of the tab area.
+priv fn pane_at_fraction(s: TerminalSession, x: f32, y: f32) -> Option<u64> {
+    for i in 0u64..s.panes.len() {
+        let r = s.panes[i].rect
+        if s.is_visible(i) && x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h { return .Some(i) }
+    }
+    .None
+}
+
+/// Visible pane under a point in the tab area, in points.
+pub fn TerminalSession.pane_at(s: TerminalSession, x: f32, y: f32) -> Option<u64> {
+    pane_at_fraction(s, x / s.view_w, y / s.view_h)
+}
+
+/// Moves the keyboard to the neighbouring pane. False when there is none that way.
+pub fn TerminalSession.focus_dir(mut s: TerminalSession, dir: Dir) -> bool {
+    if s.panes.len() == 0u64 {
+        return false
+    }
+    let r = s.panes[s.active].rect
+    let cx = r.x + r.w / 2.0
+    let cy = r.y + r.h / 2.0
+    let hit = match dir {
+        .Left => pane_at_fraction(s, r.x - 0.001, cy)
+        .Right => pane_at_fraction(s, r.x + r.w + 0.001, cy)
+        .Up => pane_at_fraction(s, cx, r.y - 0.001)
+        .Down => pane_at_fraction(s, cx, r.y + r.h + 0.001)
+    }
+    if hit is .Some(i) {
+        s.focus(i)
+        return true
+    }
+    false
+}
+
+/// A pane's place in the tab area in points, on whole points so its text stays sharp.
+pub fn TerminalSession.pane_px(s: TerminalSession, idx: u64) -> ui.Rect {
+    let r = s.panes[idx].rect
+    let x = (r.x * s.view_w).floor()
+    let y = (r.y * s.view_h).floor()
+    ui.Rect { x: x, y: y, w: ((r.x + r.w) * s.view_w).floor() - x, h: ((r.y + r.h) * s.view_h).floor() - y }
+}
+
+pub fn TerminalSession.set_look(
+    mut s: TerminalSession,
+    move theme: ui.terminal.Theme,
+    kind: ui.terminal.ThemeKind,
+    bg_alpha: f32,
+) {
+    s.theme = move theme
+    s.theme_kind = kind
+    s.bg_alpha = bg_alpha
+    for i in 0u64..s.panes.len() {
+        s.panes[i].pane.set_custom_theme(move s.theme.clone(), kind)
+        s.panes[i].pane.bg_alpha = bg_alpha
     }
 }
 
@@ -204,8 +442,8 @@ pub fn TerminalSession.set_measured_metrics(
 ) {
     s.font_size_pt = font_pt
     s.metrics = metrics
-    for i in 0u64..s.tabs.len() {
-        s.tabs[i].pane.set_metrics(metrics, font_pt)
+    for i in 0u64..s.panes.len() {
+        s.panes[i].pane.set_metrics(metrics, font_pt)
     }
 }
 
@@ -220,82 +458,104 @@ pub fn TerminalSession.reset_font(mut s: TerminalSession) -> f32 {
     DEFAULT_FONT_PT
 }
 
-pub fn TerminalSession.feed_tab(
+/// Tab name for a program's title. cmd reports its full path, plus the running command:
+/// `C:\Windows\System32\cmd.exe` is "cmd", `C:\Windows\System32\cmd.exe - claude` is "claude".
+pub fn short_title(title: str) -> str {
+    let name = title.trim()
+    let exe_end = std.text.ascii_lower_str(name).find(".exe") ?? name.len()
+    if exe_end < name.len() && name[0u64..exe_end].contains("\\") {
+        let rest = name[exe_end + 4u64..name.len()].clone()
+        if rest.starts_with(" - ") {
+            name = rest[3u64..rest.len()].trim()
+        } else {
+            let exe = name[0u64..exe_end].clone()
+            let parts = exe.split("\\")
+            name = parts[parts.len() - 1u64].clone()
+        }
+    }
+    if name.len() <= MAX_TITLE_BYTES {
+        return name
+    }
+    let cut = name[0u64..name.floor_char_boundary(MAX_TITLE_BYTES)].trim()
+    "$cut\u{2026}"
+}
+
+pub fn TerminalSession.feed_pane(
     mut s: TerminalSession,
     idx: u64,
     data: [u8],
     now_ns: u64,
     mut actions: Vec<ui.terminal.PaneAction>,
 ) {
-    if idx >= s.tabs.len() {
+    if idx >= s.panes.len() {
         return
     }
     let start_len = actions.len()
-    s.tabs[idx].pane.feed(data, now_ns, mut actions)
+    s.panes[idx].pane.feed(data, now_ns, mut actions)
     for k in start_len..actions.len() {
         if actions[k] is ui.terminal.PaneAction.TitleChanged(t) {
             if !t.is_empty() {
-                s.tabs[idx].title = t.clone()
+                s.panes[idx].title = short_title(t)
             }
         }
     }
 }
 
-pub fn TerminalSession.handle_active_input(
+pub fn TerminalSession.handle_input(
     mut s: TerminalSession,
+    idx: u64,
     input: ui.terminal.PaneInput,
     now_ns: u64,
     mut actions: Vec<ui.terminal.PaneAction>,
 ) {
-    if s.tabs.len() == 0u64 {
-        return
+    if idx < s.panes.len() {
+        s.panes[idx].pane.handle_input(input, now_ns, mut actions)
     }
-    s.tabs[s.active].pane.handle_input(input, now_ns, mut actions)
 }
 
-/// Call for every tab, not just the active one: ticking is what compresses idle scrollback.
-pub fn TerminalSession.tick_tab(
+/// Call for every pane, not just the active one: ticking is what compresses idle scrollback.
+pub fn TerminalSession.tick_pane(
     mut s: TerminalSession,
     idx: u64,
     now_ns: u64,
     mut actions: Vec<ui.terminal.PaneAction>,
 ) {
-    if idx >= s.tabs.len() {
+    if idx >= s.panes.len() {
         return
     }
-    s.tabs[idx].pane.tick(now_ns, mut actions)
+    s.panes[idx].pane.tick(now_ns, mut actions)
 }
 
 pub fn TerminalSession.active_title(s: TerminalSession) -> str {
-    if s.tabs.len() == 0u64 {
+    if s.panes.len() == 0u64 {
         return "Bloody"
     }
-    s.tabs[s.active].title.clone()
+    s.panes[s.active].title.clone()
 }
 
 pub fn TerminalSession.active_row_text(s: TerminalSession, row: u64) -> str {
-    if s.tabs.len() == 0u64 {
+    if s.panes.len() == 0u64 {
         return ""
     }
-    s.tabs[s.active].pane.term.row_text(row)
+    s.panes[s.active].pane.term.row_text(row)
 }
 
 pub fn TerminalSession.active_style_at(s: TerminalSession, row: u64, col: u64) -> vt.Style {
-    s.tabs[s.active].pane.term.style_at(row, col)
+    s.panes[s.active].pane.term.style_at(row, col)
 }
 
 pub fn TerminalSession.active_is_alt_screen(s: TerminalSession) -> bool {
-    if s.tabs.len() == 0u64 {
+    if s.panes.len() == 0u64 {
         return false
     }
-    s.tabs[s.active].pane.term.is_alt_screen()
+    s.panes[s.active].pane.term.is_alt_screen()
 }
 
 pub fn TerminalSession.active_scrollback_len(s: TerminalSession) -> u64 {
-    if s.tabs.len() == 0u64 {
+    if s.panes.len() == 0u64 {
         return 0u64
     }
-    s.tabs[s.active].pane.term.scrollback_len()
+    s.panes[s.active].pane.term.scrollback_len()
 }
 
 /// Resolves the PowerShell program and args for the `pws` button (`pwsh` -> `powershell` -> `cmd`).
@@ -314,9 +574,4 @@ pub fn powershell_cmd() -> (str, Vec<str>) needs { std.sys.Env, std.sys.Fs } {
         return (ps, ["-NoLogo"])
     }
     ("C:\\Windows\\System32\\cmd.exe", [])
-}
-
-/// Launches AI agents via lightweight `cmd.exe` (~4 MB vs ~70 MB PowerShell) with UTF-8 enabled.
-pub fn agent_shell_cmd(agent_name: str) -> (str, Vec<str>) {
-    ("C:\\Windows\\System32\\cmd.exe", ["/k", "chcp 65001>nul && $agent_name"])
 }
