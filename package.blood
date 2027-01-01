@@ -1,6 +1,6 @@
 Package {
     name: "bloody"
-    version: "0.1.0"
+    version: "0.2.0"
     entry: "bloody.main.main"
     ffi: Ffi {
         symbols: ["SetEnvironmentVariableA", "SetProcessWorkingSetSize", "bloody_see_through", "bloody_clipboard_png"]
