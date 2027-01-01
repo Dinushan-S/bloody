@@ -361,8 +361,13 @@ priv fn apply_look(mut app: BloodyApp, sh: ui.Window) needs { Win } {
     let _ = Win.see_through(sh.host_handle(), if alpha < 1.0 { 1i32 } else { 0i32 })
 }
 
+/// Startup fills ~26 MB that is never used again, over half of it inside the graphics driver. Once it is
+/// over, hand that back to Windows; pages still in use return by themselves (3-7 MB).
+const STARTUP_NS: u64 = 2_000_000_000u64
+
 extern service Win {
     fn set_var(name: std.ffi.CStr, value: std.ffi.CStr) -> i32 = "SetEnvironmentVariableA"
+    fn set_working_set(process: u64, min: u64, max: u64) -> i32 = "SetProcessWorkingSetSize"
     fn see_through(host: u64, on: i32) -> i32 = "bloody_see_through"
     fn clipboard_png(path: [u8]) -> i32 = "bloody_clipboard_png"
 }
@@ -428,8 +433,17 @@ pub fn main() -> u8 {
         app.session.view_w = win_w
         app.session.view_h = win_h - bloody.session.TAB_BAR_H_PT
 
+        let started_ns = std.perf.now_ns()
+        let trimmed = false
+
         while sh.is_open() {
             let now_ns = std.perf.now_ns()
+            if !trimmed && now_ns - started_ns > STARTUP_NS {
+                trimmed = true
+                // All ones: this process, no fixed limits, just release.
+                let all: u64 = 0xFFFF_FFFF_FFFF_FFFFu64
+                let _ = Win.set_working_set(all, all, all)
+            }
             let any_dirty = false
 
             // 1. Poll all live ConPTY sessions; a pane closes when its program exits
