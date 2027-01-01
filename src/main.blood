@@ -299,7 +299,7 @@ pub fn main() -> u8 {
         }
         defer sh.close()
 
-        let scene = ui.Scene.open<AppMsg>(4096u64, win_w, win_h)
+        let scene = ui.Scene.open<AppMsg>(256u64, win_w, win_h)
         let metrics = measure_mono_metrics(sh, tinyterm.session.DEFAULT_FONT_PT)
         let grid_sz = metrics.grid_for(win_w, win_h - tinyterm.session.TAB_BAR_H_PT)
 
