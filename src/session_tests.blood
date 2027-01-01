@@ -1,0 +1,232 @@
+namespace tinyterm.session
+
+// ---- Ticket 01: Bootstrap & Single-Shell Tracer Bullet ----
+
+test "ticket01_session_seam_plain_text_and_newlines" {
+    let s = TerminalSession.new(24u64, 80u64)
+    let opened = s.open_tab("PowerShell")
+    assert(opened == .Some(0u64))
+
+    let actions: Vec<ui.terminal.PaneAction> = []
+    let bytes = std.bytes.of_str("hello bloody\r\nline two")
+    s.feed_tab(0u64, bytes.view_of(), 1_000u64, mut actions)
+
+    assert(s.active_row_text(0u64).starts_with("hello bloody"))
+    assert(s.active_row_text(1u64).starts_with("line two"))
+}
+
+test "ticket01_live_windows_conpty_echo_and_teardown" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let size = vt.GridSize { rows: 24u64, cols: 80u64 }
+        let sess = ui.terminal.LocalSession.spawn(
+            "C:\\Windows\\System32\\cmd.exe",
+            ["/c", "echo", "CONPTY_OK"],
+            ".",
+            size,
+        ) catch {
+            e => {
+                dbg(e)
+                assert(false)
+                return
+            }
+        }
+
+        let acc = std.bytes.Bytes.new()
+        let scratch = std.bytes.Bytes.with_capacity(4096u64)
+        let saw_ok = false
+        for _step in 0u64..200u64 {
+            scratch.clear()
+            let polled = sess.poll_read(mut scratch) catch {
+                _e => ui.terminal.PollRead.Eof
+            }
+            match polled {
+                .Ready(n) => {
+                    if n > 0u64 {
+                        acc.push_bytes(scratch.view_of())
+                        let text = std.text.from_utf8_slice(acc.view_of()) ?? ""
+                        if text.contains("CONPTY_OK") {
+                            saw_ok = true
+                            break
+                        }
+                    }
+                }
+                .Pending => {
+                    std.time.sleep(std.time.millis(15i64))
+                }
+                .Eof => {
+                    break
+                }
+            }
+        }
+
+        let _status = sess.kill_and_close()
+        assert(saw_ok)
+    }
+}
+
+// ---- Ticket 02: AI-Agent TUI Rendering ----
+
+test "ticket02_truecolor_and_text_attributes" {
+    let s = TerminalSession.new(24u64, 80u64)
+    let _ = s.open_tab("claude")
+    let actions: Vec<ui.terminal.PaneAction> = []
+
+    // Bold + Italic + Underline + 24-bit TrueColor fg(255,128,64) bg(10,20,30)
+    let seq = std.bytes.of_str("\x1b[1;3;4;38;2;255;128;64;48;2;10;20;30mA\x1b[0m")
+    s.feed_tab(0u64, seq.view_of(), 1_000u64, mut actions)
+
+    assert(s.active_row_text(0u64).starts_with("A"))
+    let st = s.active_style_at(0u64, 0u64)
+    assert(st.fg() == vt.Color.Rgb { r: 255u8, g: 128u8, b: 64u8 })
+    assert(st.bg() == vt.Color.Rgb { r: 10u8, g: 20u8, b: 30u8 })
+    assert(st.has_attr(vt.ATTR_BOLD))
+    assert(st.has_attr(vt.ATTR_ITALIC))
+    assert(st.underline() != vt.Underline.None)
+}
+
+test "ticket02_split_utf8_and_alt_screen_and_sync_output" {
+    let s = TerminalSession.new(24u64, 80u64)
+    let _ = s.open_tab("opencode")
+    let actions: Vec<ui.terminal.PaneAction> = []
+
+    // Primary screen text + split UTF-8 box-drawing char '─' (E2 94 80) across 3 chunks
+    let p0 = std.bytes.of_str("PRIMARY ")
+    s.feed_tab(0u64, p0.view_of(), 1_000u64, mut actions)
+    let c1: Vec<u8> = [0xE2u8]
+    let c2: Vec<u8> = [0x94u8]
+    let c3: Vec<u8> = [0x80u8]
+    s.feed_tab(0u64, c1.view_of(), 2_000u64, mut actions)
+    s.feed_tab(0u64, c2.view_of(), 3_000u64, mut actions)
+    s.feed_tab(0u64, c3.view_of(), 4_000u64, mut actions)
+    assert(s.active_row_text(0u64).contains("PRIMARY"))
+    assert(s.active_row_text(0u64).contains("─"))
+
+    // Enter alternate screen (?1049h) + home cursor + synchronized output (?2026h/?2026l)
+    let alt_on = std.bytes.of_str("\x1b[?1049h\x1b[H\x1b[?2026hALT_FRAME\x1b[?2026l")
+    s.feed_tab(0u64, alt_on.view_of(), 5_000u64, mut actions)
+    assert(s.active_is_alt_screen())
+    assert(s.active_row_text(0u64).starts_with("ALT_FRAME"))
+
+    // Leave alternate screen (?1049l) -> restores primary screen
+    let alt_off = std.bytes.of_str("\x1b[?1049l")
+    s.feed_tab(0u64, alt_off.view_of(), 6_000u64, mut actions)
+    assert(!s.active_is_alt_screen())
+    assert(s.active_row_text(0u64).contains("PRIMARY"))
+}
+
+// ---- Ticket 03: Bounded Scrollback, Resize & Bracketed Paste ----
+
+test "ticket03_bounded_scrollback_and_bracketed_paste" {
+    let s = TerminalSession.new(20u64, 80u64)
+    let _ = s.open_tab("PowerShell")
+    let actions: Vec<ui.terminal.PaneAction> = []
+
+    // Stream 12,000 lines and verify page-pooled scrollback stays bounded (never grows to 12k)
+    let chunk = std.bytes.Bytes.with_capacity(4096u64)
+    for _i in 0u64..100u64 {
+        chunk.push_str("scrollback line payload\r\n")
+    }
+    for batch in 0u64..120u64 {
+        s.feed_tab(0u64, chunk.view_of(), 10_000u64 + batch, mut actions)
+    }
+    assert(s.active_scrollback_len() < 7000u64)
+    assert(s.active_scrollback_len() > 0u64)
+
+    // Enable bracketed paste (?2004h) and paste multi-line prompt (confirm SafePaste if prompted)
+    let bp_on = std.bytes.of_str("\x1b[?2004h")
+    s.feed_tab(0u64, bp_on.view_of(), 20_000u64, mut actions)
+    let paste_acts: Vec<ui.terminal.PaneAction> = []
+    s.handle_active_input(.Paste("line1\nline2"), 21_000u64, mut paste_acts)
+    if paste_acts.len() == 0u64 {
+        s.tabs[0u64].pane.confirm_paste(mut paste_acts)
+    }
+    let saw_bracketed = false
+    for act in move paste_acts {
+        if move act is .SendBytes(b) {
+            let txt = std.text.from_utf8_slice(b.view_of()) ?? ""
+            if txt.starts_with("\x1b[200~") && txt.ends_with("\x1b[201~") && txt.contains("line1") {
+                saw_bracketed = true
+            }
+        }
+    }
+    assert(saw_bracketed)
+}
+
+// ---- Ticket 04: Multi-Tab Bar, OSC Titles & Agent Launcher ----
+
+test "ticket04_multitab_osc_titles_and_shortcuts" {
+    let s = TerminalSession.new(24u64, 80u64)
+    assert(s.open_tab("PowerShell") == .Some(0u64))
+    assert(s.open_tab("claude") == .Some(1u64))
+    assert(s.open_tab("opencode") == .Some(2u64))
+    assert(s.tab_count() == 3u64)
+    assert(s.active == 2u64)
+
+    // OSC 2 dynamic title update on active tab
+    let acts: Vec<ui.terminal.PaneAction> = []
+    let osc = std.bytes.of_str("\x1b]2;OpenCode - bloody\x07")
+    s.feed_tab(2u64, osc.view_of(), 1_000u64, mut acts)
+    assert(s.active_title() == "OpenCode - bloody")
+
+    // Tab navigation & close
+    s.next_tab()
+    assert(s.active == 0u64)
+    s.prev_tab()
+    assert(s.active == 2u64)
+    assert(s.close_tab(1u64))
+    assert(s.tab_count() == 2u64)
+
+    // Shortcut decoding for tabs, agents, and zoom
+    let ctrl_shift = vt.KeyMods { ctrl: true, shift: true }
+    let ctrl_alt = vt.KeyMods { ctrl: true, alt: true }
+    let ctrl_only = vt.KeyMods { ctrl: true }
+    assert(match_shortcut(.Char(0x74u32), ctrl_shift) == .Some(.NewShellTab))
+    assert(match_shortcut(.Char(0x77u32), ctrl_shift) == .Some(.CloseActiveTab))
+    assert(match_shortcut(.Tab, ctrl_only) == .Some(.NextTab))
+    assert(match_shortcut(.Tab, ctrl_shift) == .Some(.PrevTab))
+    assert(match_shortcut(.Char(0x31u32), ctrl_alt) == .Some(.LaunchAgent(1u8)))
+    assert(match_shortcut(.Char(0x34u32), ctrl_alt) == .Some(.LaunchAgent(4u8)))
+}
+
+// ---- Ticket 05: SGR Mouse Forwarding & Font Zoom ----
+
+test "ticket05_sgr_mouse_and_font_zoom" {
+    let s = TerminalSession.new(24u64, 80u64)
+    let _ = s.open_tab("claude")
+    let acts: Vec<ui.terminal.PaneAction> = []
+
+    // Enable X10 + SGR mouse reporting (?1000h + ?1006h)
+    let mouse_on = std.bytes.of_str("\x1b[?1000h\x1b[?1006h")
+    s.feed_tab(0u64, mouse_on.view_of(), 1_000u64, mut acts)
+
+    let m_acts: Vec<ui.terminal.PaneAction> = []
+    s.handle_active_input(
+        .PointerDown {
+            button: .Left,
+            col: 5u64,
+            row: 3u64,
+            x_pt: 42.0,
+            y_pt: 54.0,
+            clicks: .Single,
+            mods: vt.KeyMods {},
+        },
+        2_000u64,
+        mut m_acts,
+    )
+    let saw_sgr = false
+    for act in move m_acts {
+        if move act is .SendBytes(b) {
+            let txt = std.text.from_utf8_slice(b.view_of()) ?? ""
+            if txt.starts_with("\x1b[<0;") && txt.ends_with("M") {
+                saw_sgr = true
+            }
+        }
+    }
+    assert(saw_sgr)
+
+    // Font zoom clamping + reset
+    assert(s.adjust_font(2.0) == 15.0)
+    assert(s.adjust_font(50.0) == MAX_FONT_PT)
+    assert(s.adjust_font(-100.0) == MIN_FONT_PT)
+    assert(s.reset_font() == DEFAULT_FONT_PT)
+}

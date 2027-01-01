@@ -1,0 +1,315 @@
+namespace tinyterm.session
+
+pub const DEFAULT_SCROLLBACK: u64 = 5000u64
+pub const MAX_TABS: u64 = 16u64
+pub const DEFAULT_FONT_PT: f32 = 13.0
+pub const MIN_FONT_PT: f32 = 9.0
+pub const MAX_FONT_PT: f32 = 28.0
+pub const TAB_BAR_H_PT: f32 = 34.0
+
+@derive(Copy, Eq, Show)
+pub enum ShortcutAction {
+    NewShellTab
+    CloseActiveTab
+    NextTab
+    PrevTab
+    SelectTab(u64)
+    LaunchAgent(u8)
+    ZoomIn
+    ZoomOut
+    ZoomReset
+}
+
+/// Pure keyboard shortcut decoder for tab management, agent launcher, and font zoom.
+pub fn match_shortcut(key: vt.Key, mods: vt.KeyMods) -> Option<ShortcutAction> {
+    if !mods.ctrl {
+        return .None
+    }
+    if mods.alt && !mods.shift {
+        return match key {
+            .Char(0x31u32) => .Some(.LaunchAgent(1u8))
+            .Char(0x32u32) => .Some(.LaunchAgent(2u8))
+            .Char(0x33u32) => .Some(.LaunchAgent(3u8))
+            .Char(0x34u32) => .Some(.LaunchAgent(4u8))
+            _ => .None
+        }
+    }
+    if mods.shift && !mods.alt {
+        return match key {
+            .Char(0x54u32) | .Char(0x74u32) => .Some(.NewShellTab)
+            .Char(0x57u32) | .Char(0x77u32) => .Some(.CloseActiveTab)
+            .Tab => .Some(.PrevTab)
+            .Char(0x2Bu32) | .Char(0x3Du32) => .Some(.ZoomIn)
+            _ => .None
+        }
+    }
+    if !mods.shift && !mods.alt {
+        return match key {
+            .Tab => .Some(.NextTab)
+            .Char(0x31u32) => .Some(.SelectTab(0u64))
+            .Char(0x32u32) => .Some(.SelectTab(1u64))
+            .Char(0x33u32) => .Some(.SelectTab(2u64))
+            .Char(0x34u32) => .Some(.SelectTab(3u64))
+            .Char(0x35u32) => .Some(.SelectTab(4u64))
+            .Char(0x36u32) => .Some(.SelectTab(5u64))
+            .Char(0x37u32) => .Some(.SelectTab(6u64))
+            .Char(0x38u32) => .Some(.SelectTab(7u64))
+            .Char(0x39u32) => .Some(.SelectTab(8u64))
+            .Char(0x3Du32) | .Char(0x2Bu32) => .Some(.ZoomIn)
+            .Char(0x2Du32) => .Some(.ZoomOut)
+            .Char(0x30u32) => .Some(.ZoomReset)
+            _ => .None
+        }
+    }
+    .None
+}
+
+/// One terminal tab's pure state (zero OS I/O; drives `ui.terminal.PaneState`).
+pub struct TabModel {
+    pub id: u64
+    pub label: str
+    pub title: str
+    pub pane: ui.terminal.PaneState
+    pub alive: bool
+}
+
+/// Top-level testable seam: raw PTY bytes + UI/key events in -> viewport state + actions out.
+pub struct TerminalSession {
+    pub tabs: Vec<TabModel>
+    pub active: u64
+    pub next_id: u64
+    pub rows: u64
+    pub cols: u64
+    pub font_size_pt: f32
+    pub metrics: ui.terminal.CellMetrics
+}
+
+priv fn metrics_for_font(font_pt: f32) -> ui.terminal.CellMetrics {
+    let base = ui.terminal.CellMetrics.default_mono()
+    let ratio = font_pt / DEFAULT_FONT_PT
+    ui.terminal.CellMetrics {
+        cell_w: base.cell_w * ratio,
+        cell_h: base.cell_h * ratio,
+        ascent: base.ascent * ratio,
+        descent: base.descent * ratio,
+        pad_x: base.pad_x,
+        pad_y: base.pad_y,
+        scale_factor: base.scale_factor,
+    }
+}
+
+pub fn TerminalSession.new(rows: u64, cols: u64) -> TerminalSession {
+    let r = if rows < 2u64 { 24u64 } else { rows }
+    let c = if cols < 2u64 { 80u64 } else { cols }
+    TerminalSession {
+        tabs: [],
+        active: 0u64,
+        next_id: 1u64,
+        rows: r,
+        cols: c,
+        font_size_pt: DEFAULT_FONT_PT,
+        metrics: metrics_for_font(DEFAULT_FONT_PT),
+    }
+}
+
+pub fn TerminalSession.tab_count(s: TerminalSession) -> u64 {
+    s.tabs.len()
+}
+
+pub fn TerminalSession.open_tab(mut s: TerminalSession, label: str) -> Option<u64> {
+    if s.tabs.len() >= MAX_TABS {
+        return .None
+    }
+    let id = s.next_id
+    s.next_id += 1u64
+    let pane = ui.terminal.PaneState.with_scrollback(
+        s.rows,
+        s.cols,
+        .Dark,
+        DEFAULT_SCROLLBACK,
+        .Other,
+    )
+    pane.set_metrics(s.metrics, s.font_size_pt)
+    let tab = TabModel {
+        id: id,
+        label: label.clone(),
+        title: label.clone(),
+        pane: move pane,
+        alive: true,
+    }
+    let idx = s.tabs.len()
+    s.tabs.push(move tab)
+    s.active = idx
+    .Some(idx)
+}
+
+pub fn TerminalSession.close_tab(mut s: TerminalSession, idx: u64) -> bool {
+    if idx >= s.tabs.len() {
+        return false
+    }
+    let next_tabs: Vec<TabModel> = []
+    let i: u64 = 0u64
+    let old = std.mem.take(mut s.tabs)
+    for t in move old {
+        if i != idx {
+            next_tabs.push(move t)
+        }
+        i += 1u64
+    }
+    s.tabs = move next_tabs
+    if s.tabs.len() == 0u64 {
+        s.active = 0u64
+    } else if s.active >= s.tabs.len() {
+        s.active = s.tabs.len() - 1u64
+    }
+    true
+}
+
+pub fn TerminalSession.switch_tab(mut s: TerminalSession, idx: u64) -> bool {
+    if idx >= s.tabs.len() {
+        return false
+    }
+    s.active = idx
+    true
+}
+
+pub fn TerminalSession.next_tab(mut s: TerminalSession) {
+    if s.tabs.len() > 1u64 {
+        s.active = (s.active + 1u64) % s.tabs.len()
+    }
+}
+
+pub fn TerminalSession.prev_tab(mut s: TerminalSession) {
+    if s.tabs.len() > 1u64 {
+        s.active = (s.active + s.tabs.len() - 1u64) % s.tabs.len()
+    }
+}
+
+pub fn TerminalSession.adjust_font(mut s: TerminalSession, delta_pt: f32) -> f32 {
+    let next = s.font_size_pt + delta_pt
+    let clamped = if next < MIN_FONT_PT {
+        MIN_FONT_PT
+    } else if next > MAX_FONT_PT {
+        MAX_FONT_PT
+    } else {
+        next
+    }
+    s.font_size_pt = clamped
+    s.metrics = metrics_for_font(clamped)
+    for i in 0u64..s.tabs.len() {
+        s.tabs[i].pane.set_metrics(s.metrics, s.font_size_pt)
+    }
+    clamped
+}
+
+pub fn TerminalSession.reset_font(mut s: TerminalSession) -> f32 {
+    s.font_size_pt = DEFAULT_FONT_PT
+    s.metrics = metrics_for_font(DEFAULT_FONT_PT)
+    for i in 0u64..s.tabs.len() {
+        s.tabs[i].pane.set_metrics(s.metrics, s.font_size_pt)
+    }
+    DEFAULT_FONT_PT
+}
+
+pub fn TerminalSession.feed_tab(
+    mut s: TerminalSession,
+    idx: u64,
+    data: [u8],
+    now_ns: u64,
+    mut actions: Vec<ui.terminal.PaneAction>,
+) {
+    if idx >= s.tabs.len() {
+        return
+    }
+    let start_len = actions.len()
+    s.tabs[idx].pane.feed(data, now_ns, mut actions)
+    for k in start_len..actions.len() {
+        if actions[k] is ui.terminal.PaneAction.TitleChanged(t) {
+            if !t.is_empty() {
+                s.tabs[idx].title = t.clone()
+            }
+        }
+    }
+}
+
+pub fn TerminalSession.handle_active_input(
+    mut s: TerminalSession,
+    input: ui.terminal.PaneInput,
+    now_ns: u64,
+    mut actions: Vec<ui.terminal.PaneAction>,
+) {
+    if s.tabs.len() == 0u64 {
+        return
+    }
+    s.tabs[s.active].pane.handle_input(input, now_ns, mut actions)
+}
+
+pub fn TerminalSession.tick_active(
+    mut s: TerminalSession,
+    now_ns: u64,
+    mut actions: Vec<ui.terminal.PaneAction>,
+) {
+    if s.tabs.len() == 0u64 {
+        return
+    }
+    s.tabs[s.active].pane.tick(now_ns, mut actions)
+}
+
+pub fn TerminalSession.active_title(s: TerminalSession) -> str {
+    if s.tabs.len() == 0u64 {
+        return "Bloody"
+    }
+    s.tabs[s.active].title.clone()
+}
+
+pub fn TerminalSession.active_row_text(s: TerminalSession, row: u64) -> str {
+    if s.tabs.len() == 0u64 {
+        return ""
+    }
+    s.tabs[s.active].pane.term.row_text(row)
+}
+
+pub fn TerminalSession.active_style_at(s: TerminalSession, row: u64, col: u64) -> vt.Style {
+    s.tabs[s.active].pane.term.style_at(row, col)
+}
+
+pub fn TerminalSession.active_is_alt_screen(s: TerminalSession) -> bool {
+    if s.tabs.len() == 0u64 {
+        return false
+    }
+    s.tabs[s.active].pane.term.is_alt_screen()
+}
+
+pub fn TerminalSession.active_scrollback_len(s: TerminalSession) -> u64 {
+    if s.tabs.len() == 0u64 {
+        return 0u64
+    }
+    s.tabs[s.active].pane.term.scrollback_len()
+}
+
+/// Resolves the default Windows shell program and args (`pwsh` -> `powershell` -> `cmd`).
+pub fn default_shell_cmd() -> (str, Vec<str>) needs { std.sys.Env, std.sys.Fs } {
+    let pwsh_paths: Vec<str> = [
+        "C:\\Program Files\\PowerShell\\7\\pwsh.exe",
+        "C:\\Program Files\\PowerShell\\7-preview\\pwsh.exe",
+    ]
+    for p in pwsh_paths {
+        if std.sys.Fs.exists(p) ?? false {
+            return (p.clone(), ["-NoLogo"])
+        }
+    }
+    let ps = "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"
+    if std.sys.Fs.exists(ps) ?? false {
+        return (ps, ["-NoLogo"])
+    }
+    ("C:\\Windows\\System32\\cmd.exe", [])
+}
+
+/// Builds a PowerShell `-NoExit` command so Windows PATH/npm shims resolve for AI agents.
+pub fn agent_shell_cmd(agent_name: str) -> (str, Vec<str>) needs { std.sys.Env, std.sys.Fs } {
+    let (sh, _base_args) = default_shell_cmd()
+    if sh.ends_with("cmd.exe") {
+        return (sh, ["/k", agent_name.clone()])
+    }
+    (sh, ["-NoLogo", "-NoExit", "-Command", agent_name.clone()])
+}
