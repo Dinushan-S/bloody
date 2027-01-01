@@ -185,6 +185,18 @@ pub fn TerminalSession.prev_tab(mut s: TerminalSession) {
     }
 }
 
+/// Clamps a target font size after applying `delta_pt` to `[MIN_FONT_PT, MAX_FONT_PT]`.
+pub fn clamp_font_pt(current_pt: f32, delta_pt: f32) -> f32 {
+    let next = current_pt + delta_pt
+    if next < MIN_FONT_PT {
+        MIN_FONT_PT
+    } else if next > MAX_FONT_PT {
+        MAX_FONT_PT
+    } else {
+        next
+    }
+}
+
 pub fn TerminalSession.set_measured_metrics(
     mut s: TerminalSession,
     metrics: ui.terminal.CellMetrics,
@@ -198,28 +210,13 @@ pub fn TerminalSession.set_measured_metrics(
 }
 
 pub fn TerminalSession.adjust_font(mut s: TerminalSession, delta_pt: f32) -> f32 {
-    let next = s.font_size_pt + delta_pt
-    let clamped = if next < MIN_FONT_PT {
-        MIN_FONT_PT
-    } else if next > MAX_FONT_PT {
-        MAX_FONT_PT
-    } else {
-        next
-    }
-    s.font_size_pt = clamped
-    s.metrics = metrics_for_font(clamped)
-    for i in 0u64..s.tabs.len() {
-        s.tabs[i].pane.set_metrics(s.metrics, s.font_size_pt)
-    }
+    let clamped = clamp_font_pt(s.font_size_pt, delta_pt)
+    s.set_measured_metrics(metrics_for_font(clamped), clamped)
     clamped
 }
 
 pub fn TerminalSession.reset_font(mut s: TerminalSession) -> f32 {
-    s.font_size_pt = DEFAULT_FONT_PT
-    s.metrics = metrics_for_font(DEFAULT_FONT_PT)
-    for i in 0u64..s.tabs.len() {
-        s.tabs[i].pane.set_metrics(s.metrics, s.font_size_pt)
-    }
+    s.set_measured_metrics(metrics_for_font(DEFAULT_FONT_PT), DEFAULT_FONT_PT)
     DEFAULT_FONT_PT
 }
 

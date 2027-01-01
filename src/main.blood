@@ -147,15 +147,16 @@ priv fn measure_mono_metrics(sh: ui.Window, font_pt: f32) -> ui.terminal.CellMet
     let cell_w = if w16 > 16.0 { w16 / 16.0 } else { base.cell_w * ratio }
     if sh.font_metrics(font_pt, ui.FACE_MONO) is .Some(fm) {
         let raw_h = fm.ascent + fm.descent + fm.leading
-        let cell_h = if raw_h > font_pt { raw_h } else { font_pt * 1.35 }
-        return ui.terminal.CellMetrics {
-            cell_w: cell_w,
-            cell_h: cell_h,
-            ascent: fm.ascent,
-            descent: fm.descent,
-            pad_x: base.pad_x,
-            pad_y: base.pad_y,
-            scale_factor: base.scale_factor,
+        if raw_h > font_pt {
+            return ui.terminal.CellMetrics {
+                cell_w: cell_w,
+                cell_h: raw_h,
+                ascent: fm.ascent,
+                descent: fm.descent,
+                pad_x: base.pad_x,
+                pad_y: base.pad_y,
+                scale_factor: base.scale_factor,
+            }
         }
     }
     ui.terminal.CellMetrics {
@@ -167,6 +168,23 @@ priv fn measure_mono_metrics(sh: ui.Window, font_pt: f32) -> ui.terminal.CellMet
         pad_y: base.pad_y,
         scale_factor: base.scale_factor,
     }
+}
+
+priv fn apply_font_zoom(
+    mut app: BloodyApp,
+    mut ptys: Vec<ui.terminal.LocalSession>,
+    mut sh: ui.Window,
+    next_pt: f32,
+    cur_w: f32,
+    cur_h: f32,
+    now_ns: u64,
+) needs { pty.PtySys, std.os.Libc, ui.WindowHost } {
+    if cur_h - tinyterm.session.TAB_BAR_H_PT <= 20.0 {
+        return
+    }
+    let m = measure_mono_metrics(sh, next_pt)
+    app.session.set_measured_metrics(m, next_pt)
+    apply_viewport_resize(mut app, mut ptys, mut sh, cur_w, cur_h, now_ns)
 }
 
 priv fn sync_window_title(app: BloodyApp, sh: ui.Window) needs { ui.WindowHost } {
@@ -394,22 +412,15 @@ pub fn main() -> u8 {
                                     sync_window_title(app, sh)
                                 }
                                 .ZoomIn => {
-                                    let pt = app.session.adjust_font(1.0)
-                                    let m = measure_mono_metrics(sh, pt)
-                                    app.session.set_measured_metrics(m, pt)
-                                    apply_viewport_resize(mut app, mut ptys, mut sh, cur_w, cur_h, ev.t_ns)
+                                    let pt = tinyterm.session.clamp_font_pt(app.session.font_size_pt, 1.0)
+                                    apply_font_zoom(mut app, mut ptys, mut sh, pt, cur_w, cur_h, ev.t_ns)
                                 }
                                 .ZoomOut => {
-                                    let pt = app.session.adjust_font(-1.0)
-                                    let m = measure_mono_metrics(sh, pt)
-                                    app.session.set_measured_metrics(m, pt)
-                                    apply_viewport_resize(mut app, mut ptys, mut sh, cur_w, cur_h, ev.t_ns)
+                                    let pt = tinyterm.session.clamp_font_pt(app.session.font_size_pt, -1.0)
+                                    apply_font_zoom(mut app, mut ptys, mut sh, pt, cur_w, cur_h, ev.t_ns)
                                 }
                                 .ZoomReset => {
-                                    let pt = app.session.reset_font()
-                                    let m = measure_mono_metrics(sh, pt)
-                                    app.session.set_measured_metrics(m, pt)
-                                    apply_viewport_resize(mut app, mut ptys, mut sh, cur_w, cur_h, ev.t_ns)
+                                    apply_font_zoom(mut app, mut ptys, mut sh, tinyterm.session.DEFAULT_FONT_PT, cur_w, cur_h, ev.t_ns)
                                 }
                             }
                             any_dirty = true

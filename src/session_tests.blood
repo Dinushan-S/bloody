@@ -231,9 +231,29 @@ test "ticket05_sgr_mouse_and_font_zoom" {
     }
     assert(saw_sgr)
 
-    // Font zoom clamping + reset
+    // Font zoom clamping + reset + set_measured_metrics propagation across tabs
+    assert(clamp_font_pt(13.0, 2.0) == 15.0)
+    assert(clamp_font_pt(13.0, 50.0) == MAX_FONT_PT)
+    assert(clamp_font_pt(13.0, -50.0) == MIN_FONT_PT)
+
     assert(s.adjust_font(2.0) == 15.0)
     assert(s.adjust_font(50.0) == MAX_FONT_PT)
     assert(s.adjust_font(-100.0) == MIN_FONT_PT)
     assert(s.reset_font() == DEFAULT_FONT_PT)
+
+    let _ = s.open_tab("opencode")
+    let custom = ui.terminal.CellMetrics {
+        cell_w: 7.25,
+        cell_h: 17.5,
+        ascent: 13.5,
+        descent: 3.5,
+        pad_x: 8.0,
+        pad_y: 8.0,
+        scale_factor: 1.0,
+    }
+    s.set_measured_metrics(custom, 14.0)
+    assert(s.font_size_pt == 14.0)
+    assert(s.metrics == custom)
+    assert(s.tabs[0u64].pane.metrics == custom)
+    assert(s.tabs[1u64].pane.metrics == custom)
 }
