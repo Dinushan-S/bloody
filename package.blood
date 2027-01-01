@@ -3,7 +3,7 @@ Package {
     version: "0.1.0"
     entry: "bloody.main.main"
     ffi: Ffi {
-        symbols: ["SetEnvironmentVariableA", "bloody_see_through", "bloody_clipboard_png"]
+        symbols: ["SetEnvironmentVariableA", "SetProcessWorkingSetSize", "bloody_see_through", "bloody_clipboard_png"]
         windows: Link {
             c_sources: ["src/win.c"]
             libs: ["dwmapi", "gdiplus", "user32"]

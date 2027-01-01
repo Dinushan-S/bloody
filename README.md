@@ -3,7 +3,7 @@
 <p align="center">
   <strong>Native Windows multi-agent terminal</strong> — run Claude Code, Codex, and OpenCode side by side without WSL, <code>tmux</code>, or Electron.
   <br>
-  Single 3.4 MB portable <code>.exe</code> · ~220 ms launch · 31 MB RAM · Direct3D 12 + ConPTY
+  Single 3.4 MB portable <code>.exe</code> · ~220 ms launch · 3–7 MB RAM in use · Direct3D 12 + ConPTY
   <br><br>
   <a href="https://github.com/Dinushan-S/bloody/releases/latest/download/bloody.exe"><strong>Download bloody.exe</strong></a> ·
   <a href="#benchmarks">Benchmarks</a> ·
@@ -35,14 +35,15 @@ Measured on Windows 11 Home (Intel Core i7-8750H), 1 idle `cmd.exe` tab, median 
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\bench.ps1
 ```
 
-| Terminal | Launch to window | App / install size | RAM at rest (1 idle tab) | Packaging |
+| Terminal | Launch to window | App / install size | RAM (1 `cmd` tab) | Packaging |
 |---|---:|---:|---:|---|
-| **Bloody (slim)** | **219 ms** | **3.4 MB** | 31.2 MB | Single portable `.exe` |
-| Windows Terminal 1.25 | 1,045 ms | 18.5 MB | **21.4 MB** | MSIX package |
+| **Bloody (slim)** | **219 ms** | **3.4 MB** | **~3 MB** after a command, **~7 MB** after heavy output | Single portable `.exe` |
+| Windows Terminal 1.25 | 1,045 ms | 18.5 MB | 21.4 MB idle | MSIX package |
 
 - **Launch to window** — process spawn to first visible window (`IsWindowVisible`, 5 ms poll).
-- **RAM at rest** — Private Working Set (`WorkingSetPrivate`, the metric Task Manager reports), excluding the child shell (~3 MB for `cmd`, ~23 MB for PowerShell).
-- **Stock build (`blood build`)** uses ~43 MB RAM with full-size glyph buffers (see [Which build to use](#which-build-to-use)).
+- **RAM** — Private Working Set (`WorkingSetPrivate`, the metric Task Manager reports), excluding the child shell (~3 MB for `cmd`, ~23 MB for PowerShell).
+- **How Bloody gets there** — starting up fills ~31 MB, about half of it graphics-driver memory, and hardly any of it is used again. Two seconds after launch Bloody hands it back to Windows once, and only the pages still in use return. An untouched window then shows under 1 MB, which is what `bench.ps1` prints; the table lists the higher numbers measured in use (typing, a split, 5 s of heavy output). Windows Terminal was measured as it ships, without such a step. Memory *reserved* from Windows ("Commit size" in Task Manager) is unchanged at ~54 MB.
+- **Stock build (`blood build`)** uses ~3–8 MB RAM in use, with full-size glyph buffers and ~67 MB reserved (see [Which build to use](#which-build-to-use)).
 
 ## How it works
 
@@ -162,10 +163,10 @@ powershell -ExecutionPolicy Bypass -File build-slim.ps1
 
 ### Which build to use
 
-| Command | Output | Idle RAM (1 tab) | Notes |
+| Command | Output | RAM in use / reserved | Notes |
 |---|---|---:|---|
-| `build-slim.ps1` (release binary) | `build\bloody.exe` | ~31 MB | Trims Blood `ui` glyph atlas (`2048 -> 1024`) and swapchain rings (`3 -> 2`) in a local cache under `%LOCALAPPDATA%\bloody-slim`. English/code works normally; screens with 1,000–2,000+ distinct CJK glyphs at once may drop glyphs. |
-| `blood build` | `main.exe` | ~43 MB | Stock Blood `ui` library, no glyph atlas trade-off. |
+| `build-slim.ps1` (release binary) | `build\bloody.exe` | ~3–7 / 54 MB | Trims Blood `ui` glyph atlas (`2048 -> 1024`) and swapchain rings (`3 -> 2`) in a local cache under `%LOCALAPPDATA%\bloody-slim`. English/code works normally; screens with 1,000–2,000+ distinct CJK glyphs at once may drop glyphs. |
+| `blood build` | `main.exe` | ~3–8 / 67 MB | Stock Blood `ui` library, no glyph atlas trade-off. |
 
 ## Project layout
 
