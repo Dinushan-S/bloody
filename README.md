@@ -1,143 +1,110 @@
 <h1 align="center">Bloody</h1>
 
 <p align="center">
-  A small, native Windows terminal for running several AI coding agents at once.
+  <strong>Native Windows multi-agent terminal</strong> — run Claude Code, Codex, and OpenCode side by side without WSL, <code>tmux</code>, or Electron.
   <br>
+  Single 3.4 MB portable <code>.exe</code> · ~220 ms launch · 31 MB RAM · Direct3D 12 + ConPTY
+  <br><br>
+  <a href="https://github.com/Dinushan-S/bloody/releases/latest/download/bloody.exe"><strong>Download bloody.exe</strong></a> ·
+  <a href="#benchmarks">Benchmarks</a> ·
   <a href="#features">Features</a> ·
-  <a href="#download">Download</a> ·
-  <a href="#build-from-source">Build</a> ·
   <a href="#keyboard-and-mouse">Shortcuts</a> ·
-  <a href="#configuration">Configuration</a> ·
-  <a href="#contributing">Contributing</a>
+  <a href="#configuration">Config</a> ·
+  <a href="#build-from-source">Build</a>
 </p>
 
 <p align="center">
-  <img src="docs/screenshot.png" alt="Bloody with one tab split into three panes, showing a git log, a diff summary and search results" width="800">
+  <img src="docs/demo.gif" alt="Bloody native Windows terminal switching between tabs, side-by-side columns, 2x2 grid view, and pasting a clipboard screenshot directly as a PNG path" width="820">
 </p>
 
-## About
+## Why Bloody?
 
-Bloody is a terminal emulator for Windows with tabs, split panes and a view that shows
-every open terminal at the same time. It is made for running command-line agents such as
-Claude Code, Codex and OpenCode side by side, without WSL, `tmux` or Electron.
+Running multiple CLI coding agents on Windows usually means juggling heavy Electron wrappers, WSL + `tmux`, or hunting across hidden tabs. Bloody is a small, native Windows terminal built in [Blood](https://github.com/anomalyco/blood) with Direct3D 12, DirectWrite, and Windows ConPTY:
 
-It is written in [Blood](https://github.com/anomalyco/blood), draws with Direct3D 12 and
-DirectWrite, and runs each shell in its own Windows ConPTY session. The program is a single
-file of about 3.5 MB and uses about 31 MB of RAM with one idle tab.
+- **Watch every agent at once:** switch between tabs, split panes, or an all-terminals view (**side by side**, **stacked**, or **grid**) for up to 16 live terminals in one window.
+- **Screenshot paste for AI agents:** press `Ctrl+V` with a screenshot on your clipboard — Bloody saves it as a PNG and pastes the file path straight into the prompt so Claude Code / Codex / OpenCode can read it.
+- **Fast native startup:** single portable `3.4 MB` executable that opens in **~220 ms** (nearly 5x faster than Windows Terminal on the same PC) with no installer and no Electron runtime.
+- **Built for TUI agents:** 24-bit truecolor, alternate screen buffers, mouse reporting, flicker-free redraws, multi-line paste, and 5,000 lines of scrollback per pane (compressed while idle).
+- **Custom themes & transparency:** built-in dark/light themes, custom ANSI palette, and optional see-through window.
 
-> [!NOTE]
-> Bloody is an early version, tested on one Windows 11 PC. Blood itself is pre-alpha,
-> so build with the version named below.
+## Benchmarks
 
-## Features
+Measured on Windows 11 Home (Intel Core i7-8750H), 1 idle `cmd.exe` tab, median of 3 runs, 4 s settle. Reproduce on your own machine with:
 
-- **Tabs and split panes**, up to 16 terminals in one window.
-- **See everything at once:** show all open terminals side by side, stacked or in a grid.
-- **Image paste:** paste a screenshot, and Bloody saves it as a PNG and types the path, so an
-  agent can read it.
-- **Built for agents:** 24-bit colour, full-screen programs, mouse reporting, flicker-free
-  redraws and multi-line paste.
-- **Low memory:** 5,000 lines of scrollback per terminal, compressed while idle.
-- **Themes:** dark or light, your own colours, and an optional see-through window.
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\bench.ps1
+```
+
+| Terminal | Launch to window | App / install size | RAM at rest (1 idle tab) | Packaging |
+|---|---:|---:|---:|---|
+| **Bloody (slim)** | **219 ms** | **3.4 MB** | 31.2 MB | Single portable `.exe` |
+| Windows Terminal 1.25 | 1,045 ms | 18.5 MB | **21.4 MB** | MSIX package |
+
+- **Launch to window** — process spawn to first visible window (`IsWindowVisible`, 5 ms poll).
+- **RAM at rest** — Private Working Set (`WorkingSetPrivate`, the metric Task Manager reports), excluding the child shell (~3 MB for `cmd`, ~23 MB for PowerShell).
+- **Stock build (`blood build`)** uses ~43 MB RAM with full-size glyph buffers (see [Which build to use](#which-build-to-use)).
+
+## How it works
+
+```text
+Windows ConPTY ──▶ vt parser ──▶ TerminalSession ──▶ ui.Scene ──▶ Direct3D 12 + DirectWrite
+     ▲                                  │
+     └──── 16 ms idle poll loop ────────┘   (no repaints for hidden tabs; idle CPU ≈ 0%)
+```
+
+- Each pane runs in its own native Windows ConPTY session, drained through a 64 KiB buffer.
+- Hidden tabs do not trigger UI redraws; idle scrollback is compressed automatically.
+- `src/win.c` handles DWM window transparency and clipboard PNG export, with `gdiplus.dll` delay-loaded on the first image paste so normal startup stays fast.
 
 ## Download
 
-**[Download bloody.exe](https://github.com/Dinushan-S/bloody/releases/latest/download/bloody.exe)**
-(3.5 MB). There is no installer: put the file anywhere and open it.
+**[Download bloody.exe](https://github.com/Dinushan-S/bloody/releases/latest/download/bloody.exe)** (`3.4 MB`, portable — no installer; put it anywhere and run it).
 
-You need:
+Requirements:
+- 64-bit Windows 11 on a CPU with AVX2 (most CPUs since ~2015).
+- Microsoft Visual C++ runtime (already present on most Windows PCs; if `VCRUNTIME140.dll` is missing, install [vc_redist.x64.exe](https://aka.ms/vs/17/release/vc_redist.x64.exe)).
 
-- 64-bit Windows 11 and a CPU with AVX2 (most PCs since about 2015). Windows 10 is untested.
-- The Microsoft Visual C++ runtime. Many PCs already have it. If Windows says
-  `VCRUNTIME140.dll` was not found, install
-  [vc_redist.x64.exe](https://aka.ms/vs/17/release/vc_redist.x64.exe).
-
-The file is not code-signed, so Windows SmartScreen may warn you the first time. To check that
-your download is the published file, compare this with the SHA-256 on the
-[release page](https://github.com/Dinushan-S/bloody/releases/latest):
+Because the binary is not code-signed yet, Windows SmartScreen may prompt on first run. Verify the download against the SHA-256 checksum on the [latest release page](https://github.com/Dinushan-S/bloody/releases/latest):
 
 ```powershell
 Get-FileHash .\bloody.exe
 ```
 
-If you would rather not run a downloaded program, build it yourself.
+## Features
 
-## Build from source
-
-### Requirements
-
-- 64-bit Windows 11
-- [Git](https://git-scm.com/download/win)
-- LLVM with Clang 16 or newer and `lld-link`: `winget install LLVM.LLVM`
-- [Visual Studio Build Tools](https://visualstudio.microsoft.com/downloads/) with the
-  **Desktop development with C++** workload and a Windows SDK
-- Blood 0.0.30. Download
-  [`install.ps1`](https://raw.githubusercontent.com/anomalyco/blood/v0.0.30/tools/install/install.ps1),
-  read it, then run:
-
-  ```powershell
-  powershell -ExecutionPolicy Bypass -File install.ps1 -Version 0.0.30
-  ```
-
-More detail is in
-[Blood's Windows guide](https://github.com/anomalyco/blood/blob/v0.0.30/docs/windows-bootstrap.md).
-
-### Build
-
-Open a new PowerShell window:
-
-```powershell
-git clone https://github.com/Dinushan-S/bloody.git
-cd bloody
-powershell -ExecutionPolicy Bypass -File build-slim.ps1
-.\build\bloody.exe
-```
-
-The first build takes a few minutes. You can move `bloody.exe` anywhere.
-
-### Which build to use
-
-| Command | Result | RAM, one idle tab | Trade-off |
-|---|---|---|---|
-| `build-slim.ps1` (the download) | `build\bloody.exe` | 31 MB | Characters can go missing once 1,000 to 2,000 *different* ones are on screen, for example a full screen of Chinese. English text and code are fine. |
-| `blood build` | `main.exe` | 43 MB | None |
-
-RAM is the private working set, the number Task Manager shows, measured on one PC. It does not
-include the shell: about 3 MB for `cmd` and 23 MB for PowerShell.
-
-`build-slim.ps1` downloads a fixed version of Blood's `ui` library into
-`%LOCALAPPDATA%\bloody-slim` and makes three of its buffers smaller. Your Blood install is not
-changed.
+| Capability | Details |
+|---|---|
+| **Tabs & split panes** | Up to 16 live terminals in one window (`cmd` default, one-click PowerShell button) |
+| **All-at-once layouts** | One-click **Side by Side**, **Stacked**, or **Grid** view across every open terminal |
+| **Clipboard image paste** | `Ctrl+V` / right-click saves clipboard screenshots to `%TEMP%\bloody-<time>.png` and types the path |
+| **Low-memory scrollback** | 5,000 lines per terminal, compressed while idle |
+| **Themes & glass look** | Dark/light mode, custom hex/ANSI colors, optional window opacity |
 
 ## Keyboard and mouse
 
 | Action | Shortcut |
 |---|---|
-| New tab (`cmd`) | `Ctrl+Shift+T` or the `+` button |
-| New PowerShell tab | the `pws` button |
+| New tab (`cmd`) | `Ctrl+Shift+T` or `+` |
+| New PowerShell tab | `pws` button |
 | Close pane | `Ctrl+Shift+W` |
-| Close tab | the `x` on the tab |
+| Close tab | `x` on the tab |
 | Next / previous tab | `Ctrl+Tab` / `Ctrl+Shift+Tab` |
-| Go to tab 1 to 9 | `Ctrl+1` to `Ctrl+9` |
+| Jump to tab 1–9 | `Ctrl+1` to `Ctrl+9` |
 | Split right / down | `Alt+Shift+Plus` / `Alt+Shift+Minus` |
-| Move between panes | `Alt+Arrow` or click |
-| Show all terminals | the three layout buttons at the top right; click the lit one to go back to tabs |
-| Copy | select, then `Ctrl+Shift+C` or right-click |
-| Paste text or an image | `Ctrl+V`, `Ctrl+Shift+V`, or right-click with nothing selected |
-| Font size up / down / reset | `Ctrl+Plus` / `Ctrl+Minus` / `Ctrl+0` |
+| Move focus between panes | `Alt+Arrow` or click |
+| Show all terminals (columns / rows / grid) | Top-right layout buttons (click active button to return to tabs) |
+| Copy | Select text, then `Ctrl+Shift+C` or right-click |
+| Paste text or screenshot | `Ctrl+V`, `Ctrl+Shift+V`, or right-click (with nothing selected) |
+| Zoom font up / down / reset | `Ctrl+Plus` / `Ctrl+Minus` / `Ctrl+0` |
 
-To start an agent, open a tab and type its command, such as `claude`.
-
-Good to know:
-
-- Bloody uses `Ctrl+V` and right-click itself, so programs inside it do not receive them.
-- A pane closes when its shell exits.
-- Pasted images stay in `%TEMP%` as `bloody-<time>.png` until you delete them.
+Notes:
+- Bloody handles `Ctrl+V` and right-click directly so pasting text and screenshots always works inside TUI agents.
+- A pane closes automatically when its shell exits.
+- Pasted screenshots are saved to `%TEMP%\bloody-<time>.png`.
 
 ## Configuration
 
-Bloody creates `%APPDATA%\Bloody\config.json` the first time it runs. Restart Bloody after
-editing it.
+Bloody creates `%APPDATA%\Bloody\config.json` on first run. Restart Bloody after editing.
 
 ```json
 {
@@ -157,51 +124,69 @@ editing it.
 | Key | Values | Default |
 |---|---|---|
 | `theme` | `"dark"` or `"light"` | `"dark"` |
-| `transparent` | `true` or `false`; the checkbox in the window changes it too | `true` |
-| `opacity` | `0.1` to `1.0`, used when `transparent` is on | `0.8` |
+| `transparent` | `true` or `false` (also toggled via the window checkbox) | `true` |
+| `opacity` | `0.1` to `1.0` (when `transparent` is `true`) | `0.8` |
 | `font_size` | `9` to `28` | `13` |
-| `colors.background`, `foreground`, `cursor` | `"#RRGGBB"`, or `""` for the theme's colour | `""` |
-| `colors.ansi` | up to 16 `"#RRGGBB"` colours, in ANSI order | `[]` |
+| `colors.background`, `foreground`, `cursor` | `"#RRGGBB"`, or `""` to use the theme default | `""` |
+| `colors.ansi` | up to 16 `"#RRGGBB"` colors in ANSI order | `[]` |
 
-If the file has an error, Bloody says so in the tab bar, uses the defaults and leaves your file
-alone.
+If `config.json` contains a syntax error, Bloody shows a notice in the tab bar, falls back to defaults, and leaves your file untouched.
 
-## Not supported yet
+## Build from source
 
-- Dragging the line between panes
-- Choosing which terminals a layout shows
-- Changing the font, shortcuts or default shell
-- Pasting an image *file* copied in File Explorer
-- macOS and Linux
+### Prerequisites
 
-## Development
+- 64-bit Windows 11
+- [Git](https://git-scm.com/download/win)
+- LLVM (Clang 16+ and `lld-link`): `winget install LLVM.LLVM`
+- [Visual Studio Build Tools](https://visualstudio.microsoft.com/downloads/) with **Desktop development with C++** and a Windows SDK
+- Blood `0.0.30` (Blood is pre-alpha; pin this exact version — see [Blood's Windows guide](https://github.com/anomalyco/blood/blob/v0.0.30/docs/windows-bootstrap.md)):
 
 ```powershell
-blood test    # run the tests
-blood build   # build main.exe with the standard ui library
+# Download and inspect install.ps1 from https://raw.githubusercontent.com/anomalyco/blood/v0.0.30/tools/install/install.ps1
+powershell -ExecutionPolicy Bypass -File install.ps1 -Version 0.0.30
 ```
 
-| File | What it does |
+### Build & test
+
+```powershell
+git clone https://github.com/Dinushan-S/bloody.git
+cd bloody
+blood test
+powershell -ExecutionPolicy Bypass -File build-slim.ps1
+.\build\bloody.exe
+```
+
+### Which build to use
+
+| Command | Output | Idle RAM (1 tab) | Notes |
+|---|---|---:|---|
+| `build-slim.ps1` (release binary) | `build\bloody.exe` | ~31 MB | Trims Blood `ui` glyph atlas (`2048 -> 1024`) and swapchain rings (`3 -> 2`) in a local cache under `%LOCALAPPDATA%\bloody-slim`. English/code works normally; screens with 1,000–2,000+ distinct CJK glyphs at once may drop glyphs. |
+| `blood build` | `main.exe` | ~43 MB | Stock Blood `ui` library, no glyph atlas trade-off. |
+
+## Project layout
+
+| File | Purpose |
 |---|---|
-| `src/main.blood` | Window, tab bar, input and the main loop |
-| `src/session.blood` | Tabs, panes, layouts and shortcuts |
-| `src/config.blood` | Reads and writes the config file |
-| `src/win.c` | See-through window and clipboard images |
-| `build-slim.ps1` | The low-memory build |
+| `src/main.blood` | Window, tab bar, event loop, and ConPTY polling |
+| `src/session.blood` | Tabs, split panes, grid layouts, and shortcuts |
+| `src/config.blood` | Config loading and saving (`%APPDATA%\Bloody\config.json`) |
+| `src/win.c` | DWM window transparency and clipboard PNG export |
+| `build-slim.ps1` | Low-memory release build script |
+| `scripts/bench.ps1` | Reproducible Windows launch/RAM/size benchmark harness |
 
-[`SPEC.md`](SPEC.md) and [`PLAN.md`](PLAN.md) are the original design notes, from when the
-project was called TinyTerm. Where they differ from this README, the README is right.
+## Current limitations
 
-## Contributing
+Bloody is an early Windows 11 release (Windows 10 is untested; macOS and Linux are not targeted). Not yet implemented:
+- Drag-resizing split borders
+- Selecting a subset of terminals for grid/split views
+- Custom font family, keybindings, or default shell in `config.json`
+- Pasting an image *file* copied from File Explorer (clipboard image bitmaps/screenshots work)
 
-Bloody is open source but **not open to code contributions**: pull requests are limited to the
-maintainer. Bug reports and ideas are welcome as
-[issues](https://github.com/Dinushan-S/bloody/issues), and you are free to fork it. See
-[CONTRIBUTING.md](CONTRIBUTING.md).
+## Issues & Forks
+
+Bug reports and feature requests are welcome in [GitHub Issues](https://github.com/Dinushan-S/bloody/issues). Bloody is maintained as a small single-author project (see [CONTRIBUTING.md](CONTRIBUTING.md)), and you are free to fork or build on it under the MIT license.
 
 ## License
 
-[MIT](LICENSE). Bloody is built with [Blood](https://github.com/anomalyco/blood), also MIT. If you
-share a built `bloody.exe`, include Blood's
-[license](https://github.com/anomalyco/blood/blob/v0.0.30/LICENSE) and
-[third-party notices](https://github.com/anomalyco/blood/blob/v0.0.30/THIRD-PARTY-NOTICES.md) with it.
+[MIT](LICENSE). Built with [Blood](https://github.com/anomalyco/blood) (MIT). If you redistribute a compiled `bloody.exe`, include Blood's [license](https://github.com/anomalyco/blood/blob/v0.0.30/LICENSE) and [third-party notices](https://github.com/anomalyco/blood/blob/v0.0.30/THIRD-PARTY-NOTICES.md).

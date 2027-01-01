@@ -1,4 +1,4 @@
-namespace tinyterm.session
+namespace bloody.session
 
 pub const DEFAULT_SCROLLBACK: u64 = 5000u64
 /// Terminals open at once, counting every split.

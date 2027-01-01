@@ -1,4 +1,4 @@
-namespace tinyterm.main
+namespace bloody.main
 
 @derive(Copy, Eq)
 pub enum AppMsg {
@@ -8,12 +8,12 @@ pub enum AppMsg {
     SelectTab(u64)
     CloseTab(u64)
     SetTransparent(bool)
-    SetLayout(tinyterm.session.Layout)
+    SetLayout(bloody.session.Layout)
 }
 
 pub struct BloodyApp {
-    pub session: tinyterm.session.TerminalSession
-    pub config: tinyterm.config.Config
+    pub session: bloody.session.TerminalSession
+    pub config: bloody.config.Config
     /// Shown in the tab bar when the config file cannot be used.
     pub notice: str
     pub pending_msg: Option<AppMsg>
@@ -61,7 +61,7 @@ impl ui.App<AppMsg> for BloodyApp {
         v.col("root", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             v.row("tabbar", ui.Box {
                 w: .Fill,
-                h: .Fixed(tinyterm.session.TAB_BAR_H_PT),
+                h: .Fixed(bloody.session.TAB_BAR_H_PT),
                 gap: 4.0,
                 pad: ui.Insets.xy(4.0, 3.0),
                 style: bar_style,
@@ -87,14 +87,14 @@ impl ui.App<AppMsg> for BloodyApp {
                     v.text("notice", s.notice.clone(), btn_style)
                 }
                 // Show every terminal at once; the lit button goes back to tabs.
-                let layouts: [(str, tinyterm.session.Layout); 3] = [
+                let layouts: [(str, bloody.session.Layout); 3] = [
                     ("\u{25A5}", .SideBySide),
                     ("\u{25A4}", .Stacked),
                     ("\u{25A6}", .Grid),
                 ]
                 for l in layouts {
                     let lit = s.session.layout == l.1
-                    let next: tinyterm.session.Layout = if lit { .Tabs } else { l.1 }
+                    let next: bloody.session.Layout = if lit { .Tabs } else { l.1 }
                     v.button_styled("layout_${l.0}", l.0, if lit { icon_lit } else { icon }, AppMsg.SetLayout(next))
                 }
                 let on = s.session.bg_alpha < 1.0
@@ -158,9 +158,9 @@ priv fn spawn_live(
     program: str,
     args: [str],
     raw_win_args: Option<str>,
-    split: Option<tinyterm.session.Dir>,
+    split: Option<bloody.session.Dir>,
 ) needs { pty.PtySys, std.os.Libc } {
-    if app.session.panes.len() >= tinyterm.session.MAX_PANES {
+    if app.session.panes.len() >= bloody.session.MAX_PANES {
         return
     }
     if split is .Some(dir) && !app.session.can_split(dir) {
@@ -213,7 +213,7 @@ priv fn close_all_ptys(move ptys: Vec<ui.terminal.LocalSession>) needs { pty.Pty
 
 priv fn measure_mono_metrics(sh: ui.Window, font_pt: f32) -> ui.terminal.CellMetrics needs { ui.WindowHost } {
     let base = ui.terminal.CellMetrics.default_mono()
-    let ratio = font_pt / tinyterm.session.DEFAULT_FONT_PT
+    let ratio = font_pt / bloody.session.DEFAULT_FONT_PT
     let w16 = sh.measure_text("MMMMMMMMMMMMMMMM", font_pt, ui.FACE_MONO, "")
     let cell_w = if w16 > 16.0 { w16 / 16.0 } else { base.cell_w * ratio }
     if sh.font_metrics(font_pt, ui.FACE_MONO) is .Some(fm) {
@@ -250,7 +250,7 @@ priv fn apply_font_zoom(
     cur_h: f32,
     now_ns: u64,
 ) needs { pty.PtySys, std.os.Libc, ui.WindowHost, Win, std.sys.Env, std.sys.Clock } {
-    if cur_h - tinyterm.session.TAB_BAR_H_PT <= 20.0 {
+    if cur_h - bloody.session.TAB_BAR_H_PT <= 20.0 {
         return
     }
     let m = measure_mono_metrics(sh, next_pt)
@@ -266,7 +266,7 @@ priv fn apply_viewport_resize(
     cur_h: f32,
     now_ns: u64,
 ) needs { pty.PtySys, std.os.Libc, ui.WindowHost, Win, std.sys.Env, std.sys.Clock } {
-    let pane_h = cur_h - tinyterm.session.TAB_BAR_H_PT
+    let pane_h = cur_h - bloody.session.TAB_BAR_H_PT
     if pane_h <= 20.0 {
         return
     }
@@ -348,7 +348,7 @@ priv fn drain_pane_actions(
 priv fn launch_cmd(
     mut app: BloodyApp,
     mut ptys: Vec<ui.terminal.LocalSession>,
-    split: Option<tinyterm.session.Dir>,
+    split: Option<bloody.session.Dir>,
 ) needs { pty.PtySys, std.os.Libc } {
     let raw = "/k chcp 65001>nul"
     spawn_live(mut app, mut ptys, "cmd", "C:\\Windows\\System32\\cmd.exe", ["/k", "chcp 65001>nul"], .Some(raw), split)
@@ -374,11 +374,11 @@ pub fn main() -> u8 {
         if std.sys.Env.var("BLOOD_UI_CLEARTYPE") is .None {
             let _ = Win.set_var(c"BLOOD_UI_CLEARTYPE", c"0")
         }
-        let config_path = tinyterm.config.path() ?? ""
-        let loaded = tinyterm.config.load(config_path)
+        let config_path = bloody.config.path() ?? ""
+        let loaded = bloody.config.load(config_path)
         let config_ok = loaded.is_some()
-        let config = loaded ?? tinyterm.config.Config {}
-        let font_pt = tinyterm.session.clamp_font_pt(config.font_size.to_f32(), 0.0)
+        let config = loaded ?? bloody.config.Config {}
+        let font_pt = bloody.session.clamp_font_pt(config.font_size.to_f32(), 0.0)
         let win_w: f32 = 1040.0
         let win_h: f32 = 680.0
         let sh = ui.Window.open(
@@ -395,9 +395,9 @@ pub fn main() -> u8 {
 
         let scene = ui.Scene.open<AppMsg>(256u64, win_w, win_h)
         let metrics = measure_mono_metrics(sh, font_pt)
-        let grid_sz = metrics.grid_for(win_w, win_h - tinyterm.session.TAB_BAR_H_PT)
+        let grid_sz = metrics.grid_for(win_w, win_h - bloody.session.TAB_BAR_H_PT)
 
-        let session = tinyterm.session.TerminalSession.new(grid_sz.rows, grid_sz.cols)
+        let session = bloody.session.TerminalSession.new(grid_sz.rows, grid_sz.cols)
         session.set_measured_metrics(metrics, font_pt)
         let app = BloodyApp {
             session: move session,
@@ -422,9 +422,9 @@ pub fn main() -> u8 {
         let shown_id: u64 = 0u64
         let shown_title = ""
         let shown_panes: u64 = 0u64
-        let shown_layout: tinyterm.session.Layout = .Tabs
+        let shown_layout: bloody.session.Layout = .Tabs
         app.session.view_w = win_w
-        app.session.view_h = win_h - tinyterm.session.TAB_BAR_H_PT
+        app.session.view_h = win_h - bloody.session.TAB_BAR_H_PT
 
         while sh.is_open() {
             let now_ns = std.perf.now_ns()
@@ -486,7 +486,7 @@ pub fn main() -> u8 {
                 if ev.kind == 7u32 {
                     let mods = ui.terminal.mods_from_host_for(ev.mods, .Other)
                     if ui.terminal.key_from_host(ev.a, mods) is .Some(key) {
-                        if tinyterm.session.match_shortcut(key, mods) is .Some(sc) {
+                        if bloody.session.match_shortcut(key, mods) is .Some(sc) {
                             let handled = true
                             match sc {
                                 .NewShellTab => launch_cmd(mut app, mut ptys, .None)
@@ -507,15 +507,15 @@ pub fn main() -> u8 {
                                 .PrevTab => app.session.prev_tab()
                                 .SelectTab(n) => { let _ = app.session.switch_tab(n) }
                                 .ZoomIn => {
-                                    let pt = tinyterm.session.clamp_font_pt(app.session.font_size_pt, 1.0)
+                                    let pt = bloody.session.clamp_font_pt(app.session.font_size_pt, 1.0)
                                     apply_font_zoom(mut app, mut ptys, mut sh, pt, cur_w, cur_h, ev.t_ns)
                                 }
                                 .ZoomOut => {
-                                    let pt = tinyterm.session.clamp_font_pt(app.session.font_size_pt, -1.0)
+                                    let pt = bloody.session.clamp_font_pt(app.session.font_size_pt, -1.0)
                                     apply_font_zoom(mut app, mut ptys, mut sh, pt, cur_w, cur_h, ev.t_ns)
                                 }
                                 .ZoomReset => {
-                                    apply_font_zoom(mut app, mut ptys, mut sh, tinyterm.session.DEFAULT_FONT_PT, cur_w, cur_h, ev.t_ns)
+                                    apply_font_zoom(mut app, mut ptys, mut sh, bloody.session.DEFAULT_FONT_PT, cur_w, cur_h, ev.t_ns)
                                 }
                             }
                             if handled {
@@ -528,7 +528,7 @@ pub fn main() -> u8 {
 
                 // Route clicks on the tab bar and the empty screen through ui.Scene
                 let is_pointer = ev.kind == 4u32 || ev.kind == 5u32 || ev.kind == 3u32
-                if is_pointer && (ptr_y < tinyterm.session.TAB_BAR_H_PT || app.session.panes.len() == 0u64) {
+                if is_pointer && (ptr_y < bloody.session.TAB_BAR_H_PT || app.session.panes.len() == 0u64) {
                     let _ = sh.route_event(ev, mut scene, mut app)
                     any_dirty = true
                     continue
@@ -536,7 +536,7 @@ pub fn main() -> u8 {
 
                 // Translate pane input and feed it (keyboard, clipboard, SGR mouse, scrollback)
                 if app.session.panes.len() > 0u64 {
-                    let bar = tinyterm.session.TAB_BAR_H_PT
+                    let bar = bloody.session.TAB_BAR_H_PT
                     let under = app.session.pane_at(ptr_x, ptr_y - bar)
                     if ev.kind == ui.engine.EV_DOWN && under is .Some(hit) {
                         app.session.focus(hit)
@@ -593,7 +593,7 @@ pub fn main() -> u8 {
                 match msg {
                     .NewShellTab => launch_cmd(mut app, mut ptys, .None)
                     .NewPowerShellTab => {
-                        let (p, a) = tinyterm.session.powershell_cmd()
+                        let (p, a) = bloody.session.powershell_cmd()
                         spawn_live(mut app, mut ptys, "PowerShell", p, a.view_of(), .None, .None)
                     }
                     .SelectTab(id) => {
@@ -609,7 +609,7 @@ pub fn main() -> u8 {
                         app.config.transparent = on
                         apply_look(mut app, sh)
                         // A broken file is the user's to fix; do not write over it.
-                        if config_ok { tinyterm.config.save(config_path, app.config) }
+                        if config_ok { bloody.config.save(config_path, app.config) }
                     }
                 }
             }

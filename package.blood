@@ -1,7 +1,7 @@
 Package {
-    name: "tinyterm"
+    name: "bloody"
     version: "0.1.0"
-    entry: "tinyterm.main.main"
+    entry: "bloody.main.main"
     ffi: Ffi {
         symbols: ["SetEnvironmentVariableA", "bloody_see_through", "bloody_clipboard_png"]
         windows: Link {

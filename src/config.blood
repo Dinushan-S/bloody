@@ -1,4 +1,4 @@
-namespace tinyterm.config
+namespace bloody.config
 
 /// Colour overrides as "#RRGGBB". An empty value keeps the theme's own colour.
 @derive(std.Json, Eq, Show)

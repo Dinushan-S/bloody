@@ -1,4 +1,4 @@
-namespace tinyterm.config
+namespace bloody.config
 
 test "hex colours" {
     assert(parse_hex("#1a2B3c") == .Some(vt.Rgb { r: 26u8, g: 43u8, b: 60u8 }))
