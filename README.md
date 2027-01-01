@@ -92,14 +92,17 @@ Get-FileHash .\bloody.exe
 | Jump to tab 1–9 | `Ctrl+1` to `Ctrl+9` |
 | Split right / down | `Alt+Shift+Plus` / `Alt+Shift+Minus` |
 | Move focus between panes | `Alt+Arrow` or click |
+| Resize panes | Drag the border between them (also in the all-terminals views) |
 | Show all terminals (columns / rows / grid) | Top-right layout buttons (click active button to return to tabs) |
 | Copy | Select text, then `Ctrl+Shift+C` or right-click |
 | Paste text or screenshot | `Ctrl+V`, `Ctrl+Shift+V`, or right-click (with nothing selected) |
+| New line in an AI agent's prompt | `Shift+Enter` |
 | Zoom font up / down / reset | `Ctrl+Plus` / `Ctrl+Minus` / `Ctrl+0` |
 
 Notes:
 - Bloody handles `Ctrl+V` and right-click directly so pasting text and screenshots always works inside TUI agents.
-- A pane closes automatically when its shell exits.
+- Pasting never asks for confirmation. In plain `cmd` or PowerShell, several pasted command lines run straight away; only the last one waits for `Enter`.
+- A pane closes automatically when its shell exits. Bloody closes with its last pane.
 - Pasted screenshots are saved to `%TEMP%\bloody-<time>.png`.
 
 ## Configuration
@@ -178,7 +181,6 @@ powershell -ExecutionPolicy Bypass -File build-slim.ps1
 ## Current limitations
 
 Bloody is an early Windows 11 release (Windows 10 is untested; macOS and Linux are not targeted). Not yet implemented:
-- Drag-resizing split borders
 - Selecting a subset of terminals for grid/split views
 - Custom font family, keybindings, or default shell in `config.json`
 - Pasting an image *file* copied from File Explorer (clipboard image bitmaps/screenshots work)

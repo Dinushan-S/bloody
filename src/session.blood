@@ -11,6 +11,8 @@ pub const MAX_TITLE_BYTES: u64 = 24u64
 /// Smallest pane a split may leave behind.
 pub const MIN_PANE_COLS: u64 = 20u64
 pub const MIN_PANE_ROWS: u64 = 4u64
+/// Pane edges sit on 1/4096 steps. Those add up exactly in `f32`, so edges can be compared with `==`.
+const EDGE_STEPS: f32 = 4096.0
 
 @derive(Copy, Eq, Show)
 pub enum Dir { Left, Right, Up, Down }
@@ -94,10 +96,22 @@ pub struct PaneModel {
     pub tab: u64
     /// Position inside the tab, as fractions of its area (the whole tab is 0, 0, 1, 1).
     pub rect: ui.Rect
+    /// Place in the all-terminals view, once a border there was dragged (see `sized_cols`).
+    pub place: ui.Rect
     /// The pane its tab returns to when selected.
     pub focused: bool
     pub title: str
     pub pane: ui.terminal.PaneState
+}
+
+/// A line between panes that can be dragged, in fractions of the tab area.
+@derive(Copy, Eq, Show)
+pub struct Divider {
+    /// True when it stands between a left and a right pane.
+    pub upright: bool
+    pub at: f32
+    /// Any point along the line, to tell it from another line at the same height or width.
+    pub along: f32
 }
 
 /// Top-level testable seam: raw PTY bytes + UI/key events in -> viewport state + actions out.
@@ -111,6 +125,8 @@ pub struct TerminalSession {
     pub font_size_pt: f32
     pub metrics: ui.terminal.CellMetrics
     pub layout: Layout
+    /// Column count the panes' `place` was dragged for; 0 means equal sizes.
+    pub sized_cols: u64
     pub view_w: f32
     pub view_h: f32
     pub theme: ui.terminal.Theme
@@ -145,6 +161,7 @@ pub fn TerminalSession.new(rows: u64, cols: u64) -> TerminalSession {
         font_size_pt: DEFAULT_FONT_PT,
         metrics: m,
         layout: .Tabs,
+        sized_cols: 0u64,
         view_w: c.to_f32() * m.cell_w + m.pad_x * 2.0,
         view_h: r.to_f32() * m.cell_h + m.pad_y * 2.0,
         theme: ui.terminal.Theme.dark(),
@@ -196,6 +213,7 @@ priv fn add_pane(mut s: TerminalSession, label: str, tab: Option<u64>, rect: ui.
     }
     let id = s.next_id
     s.next_id += 1u64
+    s.sized_cols = 0u64
     let pane = ui.terminal.PaneState.with_scrollback(
         s.rows,
         s.cols,
@@ -211,6 +229,7 @@ priv fn add_pane(mut s: TerminalSession, label: str, tab: Option<u64>, rect: ui.
         id: id,
         tab: tab ?? id,
         rect: rect,
+        place: rect,
         focused: false,
         title: label.clone(),
         pane: move pane,
@@ -253,7 +272,7 @@ pub fn TerminalSession.split(mut s: TerminalSession, label: str, dir: Dir) -> Op
 }
 
 /// Grows the neighbours that exactly cover one side of pane `idx` over its area. Panes only come
-/// from halving, so such a side always exists and the fractions compare exactly.
+/// from halving and borders move as whole lines, so such a side always exists.
 priv fn fill_gap(mut s: TerminalSession, idx: u64) -> Option<u64> {
     let r = s.panes[idx].rect
     let tab = s.panes[idx].tab
@@ -312,6 +331,7 @@ pub fn TerminalSession.close_pane(mut s: TerminalSession, idx: u64) -> bool {
     let gone_tab = s.panes[idx].tab
     let was_focused = s.panes[idx].focused
     let heir = fill_gap(mut s, idx)
+    s.sized_cols = 0u64
 
     let next_panes: Vec<PaneModel> = []
     let i: u64 = 0u64
@@ -380,9 +400,31 @@ priv fn grid_cell(at: u64, n: u64, cols: u64) -> ui.Rect {
     let rows = (n + cols - 1u64) / cols
     let row = at / cols
     let in_row = std.num.min(cols, n - row * cols)
-    let w = 1.0 / in_row.to_f32()
-    let h = 1.0 / rows.to_f32()
-    ui.Rect { x: (at % cols).to_f32() * w, y: row.to_f32() * h, w: w, h: h }
+    let x = snap((at % cols).to_f32() / in_row.to_f32())
+    let y = snap(row.to_f32() / rows.to_f32())
+    let right = snap((at % cols + 1u64).to_f32() / in_row.to_f32())
+    let bottom = snap((row + 1u64).to_f32() / rows.to_f32())
+    ui.Rect { x: x, y: y, w: right - x, h: bottom - y }
+}
+
+priv fn snap(fraction: f32) -> f32 {
+    (fraction * EDGE_STEPS).round() / EDGE_STEPS
+}
+
+/// Columns in the all-terminals view.
+priv fn shown_cols(s: TerminalSession) -> u64 {
+    let n = s.panes.len()
+    // With too many terminals for one row or column, a grid keeps them readable.
+    let each = s.metrics.grid_for(s.view_w / n.to_f32(), s.view_h / n.to_f32())
+    if s.layout == .SideBySide && each.cols >= MIN_PANE_COLS {
+        return n
+    }
+    if s.layout == .Stacked && each.rows >= MIN_PANE_ROWS {
+        return 1u64
+    }
+    let cols: u64 = 1u64
+    while cols * cols < n { cols += 1u64 }
+    cols
 }
 
 /// Where a pane is shown now, as fractions of the tab area.
@@ -390,22 +432,16 @@ pub fn TerminalSession.shown_rect(s: TerminalSession, idx: u64) -> ui.Rect {
     if s.layout == .Tabs {
         return s.panes[idx].rect
     }
+    let cols = shown_cols(s)
+    if s.sized_cols == cols {
+        return s.panes[idx].place
+    }
     // Same order as the tab bar.
     let n = s.panes.len()
     let at: u64 = 0u64
     for i in 0u64..n {
         if s.panes[i].tab < s.panes[idx].tab || (s.panes[i].tab == s.panes[idx].tab && i < idx) { at += 1u64 }
     }
-    // With too many terminals for one row or column, a grid keeps them readable.
-    let each = s.metrics.grid_for(s.view_w / n.to_f32(), s.view_h / n.to_f32())
-    if s.layout == .SideBySide && each.cols >= MIN_PANE_COLS {
-        return grid_cell(at, n, n)
-    }
-    if s.layout == .Stacked && each.rows >= MIN_PANE_ROWS {
-        return grid_cell(at, n, 1u64)
-    }
-    let cols: u64 = 1u64
-    while cols * cols < n { cols += 1u64 }
     grid_cell(at, n, cols)
 }
 
@@ -450,6 +486,97 @@ pub fn TerminalSession.pane_px(s: TerminalSession, idx: u64) -> ui.Rect {
     let x = (r.x * s.view_w).round()
     let y = (r.y * s.view_h).round()
     ui.Rect { x: x, y: y, w: ((r.x + r.w) * s.view_w).round() - x, h: ((r.y + r.h) * s.view_h).round() - y }
+}
+
+/// The border under a point in the tab area, in points. Most of the grab zone is after the line,
+/// in the empty padding, so the scrollbar before it stays usable.
+pub fn TerminalSession.divider_at(s: TerminalSession, x: f32, y: f32) -> Option<Divider> {
+    for i in 0u64..s.panes.len() {
+        if !s.is_visible(i) { continue }
+        let px = s.pane_px(i)
+        let r = s.shown_rect(i)
+        if px.x > 0.0 && x >= px.x - 2.0 && x < px.x + 6.0 && y >= px.y && y < px.y + px.h {
+            return .Some(Divider { upright: true, at: r.x, along: y / s.view_h })
+        }
+        if px.y > 0.0 && y >= px.y - 2.0 && y < px.y + 6.0 && x >= px.x && x < px.x + px.w {
+            return .Some(Divider { upright: false, at: r.y, along: x / s.view_w })
+        }
+    }
+    .None
+}
+
+/// Start and end of a pane from left to right, or from top to bottom.
+priv fn span(r: ui.Rect, sideways: bool) -> (f32, f32) {
+    if sideways { (r.x, r.x + r.w) } else { (r.y, r.y + r.h) }
+}
+
+/// Moves a border to a point in the tab area, in points, as far as the panes' smallest size allows.
+/// The whole straight line moves. Returns it at its new place, or `None` when it is gone.
+pub fn TerminalSession.move_divider(mut s: TerminalSession, d: Divider, x: f32, y: f32) -> Option<Divider> {
+    let n = s.panes.len()
+    if s.layout != .Tabs && n > 0u64 && s.sized_cols != shown_cols(s) {
+        for i in 0u64..n { s.panes[i].place = s.shown_rect(i) }
+        s.sized_cols = shown_cols(s)
+    }
+    let m = s.metrics
+    let least = if d.upright {
+        (MIN_PANE_COLS.to_f32() * m.cell_w + m.pad_x * 2.0) / s.view_w
+    } else {
+        (MIN_PANE_ROWS.to_f32() * m.cell_h + m.pad_y * 2.0) / s.view_h
+    }
+    // One step more, so snapping cannot go below the smallest size.
+    least += 1.0 / EDGE_STEPS
+
+    // Panes on both sides, found by following the line from `along` in both directions.
+    let before: Vec<u64> = []
+    let after: Vec<u64> = []
+    let from = d.along
+    let to = d.along
+    let lo: f32 = 0.0
+    let hi: f32 = 1.0
+    let grew = true
+    while grew {
+        grew = false
+        for i in 0u64..n {
+            if !s.is_visible(i) || before.contains(i) || after.contains(i) { continue }
+            let r = s.shown_rect(i)
+            let (start, end) = span(r, d.upright)
+            let (a, b) = span(r, !d.upright)
+            if (start != d.at && end != d.at) || a > to || b < from { continue }
+            if end == d.at {
+                before.push(i)
+                lo = std.num.max(lo, start + least)
+            } else {
+                after.push(i)
+                hi = std.num.min(hi, end - least)
+            }
+            from = std.num.min(from, a)
+            to = std.num.max(to, b)
+            grew = true
+        }
+    }
+    if before.len() == 0u64 || after.len() == 0u64 {
+        return .None
+    }
+    if lo > hi {
+        return .Some(d)
+    }
+    let want = if d.upright { x / s.view_w } else { y / s.view_h }
+    let at = snap(std.num.min(std.num.max(want, lo), hi))
+    for i in 0u64..n {
+        let is_before = before.contains(i)
+        if !is_before && !after.contains(i) { continue }
+        let r = s.shown_rect(i)
+        let (start, end) = span(r, d.upright)
+        let (p, q) = if is_before { (start, at) } else { (at, end) }
+        let next = if d.upright {
+            ui.Rect { x: p, y: r.y, w: q - p, h: r.h }
+        } else {
+            ui.Rect { x: r.x, y: p, w: r.w, h: q - p }
+        }
+        if s.layout == .Tabs { s.panes[i].rect = next } else { s.panes[i].place = next }
+    }
+    .Some(Divider { upright: d.upright, at: at, along: d.along })
 }
 
 pub fn TerminalSession.set_look(
@@ -552,8 +679,31 @@ pub fn TerminalSession.handle_input(
     now_ns: u64,
     mut actions: Vec<ui.terminal.PaneAction>,
 ) {
+    if idx >= s.panes.len() {
+        return
+    }
+    // The Windows console hands programs Shift+Enter as a plain Enter. Agents (they turn bracketed
+    // paste on) take Alt+Enter as "new line", and that one does get through.
+    if input is .Key(ev) && ev.key is .Enter && ev.mods.shift && !ev.mods.ctrl && !ev.mods.alt
+        && s.panes[idx].pane.term.modes().bracketed_paste {
+        let alt_enter = vt.KeyEvent { key: .Enter, mods: vt.KeyMods { alt: true }, action: ev.action }
+        s.panes[idx].pane.handle_input(.Key(alt_enter), now_ns, mut actions)
+        return
+    }
+    s.panes[idx].pane.handle_input(input, now_ns, mut actions)
+}
+
+/// Pastes right away: the library's "Confirm paste?" box is answered before it is ever drawn.
+pub fn TerminalSession.paste(
+    mut s: TerminalSession,
+    idx: u64,
+    text: str,
+    now_ns: u64,
+    mut actions: Vec<ui.terminal.PaneAction>,
+) {
     if idx < s.panes.len() {
-        s.panes[idx].pane.handle_input(input, now_ns, mut actions)
+        s.panes[idx].pane.handle_input(.Paste(text.clone()), now_ns, mut actions)
+        s.panes[idx].pane.confirm_paste(mut actions)
     }
 }
 

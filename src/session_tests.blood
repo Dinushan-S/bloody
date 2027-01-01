@@ -377,3 +377,128 @@ test "layouts show every terminal at once and give the tabs back" {
     assert(s.shown_rect(1u64) == ui.Rect { x: 0.5, y: 0.0, w: 0.5, h: 1.0 })
     assert(!s.is_visible(2u64))
 }
+
+priv fn sent(mut acts: Vec<ui.terminal.PaneAction>) -> str {
+    let all = ""
+    for act in std.mem.take(mut acts) {
+        if act is .SendBytes(b) {
+            let txt = std.text.from_utf8_slice(b.view_of()) ?? "?"
+            all = "$all$txt"
+        }
+    }
+    all
+}
+
+test "every paste goes straight in, with no confirm box" {
+    let s = TerminalSession.new(24u64, 80u64)
+    let _ = s.open_tab("cmd")
+    let acts: Vec<ui.terminal.PaneAction> = []
+    s.paste(0u64, "one", 1u64, mut acts)
+    assert(sent(mut acts) == "one")
+    s.paste(0u64, "one\r\ntwo\r\n", 2u64, mut acts)
+    assert(sent(mut acts) == "one\rtwo")
+    // Control characters are replaced, not sent.
+    s.paste(0u64, "a\x1bb", 3u64, mut acts)
+    assert(sent(mut acts) == "a b")
+
+    let agent_on = std.bytes.of_str("\x1b[?2004h")
+    s.feed_pane(0u64, agent_on.view_of(), 4u64, mut acts)
+    s.paste(0u64, "one", 5u64, mut acts)
+    assert(sent(mut acts) == "\x1b[200~one\x1b[201~")
+    s.paste(0u64, "one\ntwo", 6u64, mut acts)
+    assert(sent(mut acts) == "\x1b[200~one\ntwo\x1b[201~")
+
+    // Typing still reaches the program, so no box is left open.
+    s.handle_input(0u64, .Key(vt.KeyEvent { key: .Enter }), 7u64, mut acts)
+    assert(sent(mut acts) == "\r")
+}
+
+test "shift+enter is a new line in agents only" {
+    let s = TerminalSession.new(24u64, 80u64)
+    let _ = s.open_tab("cmd")
+    let acts: Vec<ui.terminal.PaneAction> = []
+    // The mode the Windows console asks for: keys as full key records.
+    let win_keys = std.bytes.of_str("\x1b[?9001h")
+    s.feed_pane(0u64, win_keys.view_of(), 1u64, mut acts)
+    let shift_enter = vt.KeyEvent { key: .Enter, mods: vt.KeyMods { shift: true } }
+    let alt_enter = vt.KeyEvent { key: .Enter, mods: vt.KeyMods { alt: true } }
+    s.handle_input(0u64, .Key(alt_enter), 2u64, mut acts)
+    let alt_bytes = sent(mut acts)
+    s.handle_input(0u64, .Key(shift_enter.clone()), 3u64, mut acts)
+    assert(sent(mut acts) != alt_bytes)
+
+    let agent_on = std.bytes.of_str("\x1b[?2004h")
+    s.feed_pane(0u64, agent_on.view_of(), 4u64, mut acts)
+    s.handle_input(0u64, .Key(shift_enter), 5u64, mut acts)
+    assert(sent(mut acts) == alt_bytes)
+}
+
+priv fn tab_area(s: TerminalSession) -> f32 {
+    let area: f32 = 0.0
+    for i in 0u64..s.panes.len() {
+        let r = s.shown_rect(i)
+        area += r.w * r.h
+    }
+    area
+}
+
+test "dragging a border resizes both sides and stops at the smallest size" {
+    let s = TerminalSession.new(40u64, 160u64)
+    let _ = s.open_tab("left")
+    let _ = s.split("right", .Right)
+    let _ = s.split("right bottom", .Down)
+    let (w, h) = (s.view_w, s.view_h)
+    assert(s.divider_at(w * 0.25, h * 0.5) is .None)
+
+    // The upright line: the left pane against both right ones, wherever it is grabbed.
+    let .Some(d) = s.divider_at(w * 0.5 + 1.0, h * 0.9) else { assert(false); return }
+    assert(d.upright)
+    let .Some(moved) = s.move_divider(d, w * 0.7, 0.0) else { assert(false); return }
+    assert(s.panes[0u64].rect.w == moved.at && moved.at > 0.69 && moved.at < 0.71)
+    assert(s.panes[1u64].rect.x == moved.at && s.panes[2u64].rect.x == moved.at)
+    assert(tab_area(s) == 1.0)
+
+    // The level line belongs to the right panes only.
+    let .Some(level) = s.divider_at(w * 0.9, h * 0.5 + 1.0) else { assert(false); return }
+    assert(!level.upright)
+    assert(s.move_divider(level, 0.0, h * 0.3) is .Some(_))
+    assert(s.panes[0u64].rect.h == 1.0 && s.panes[1u64].rect.h < 0.31)
+
+    for to in [-500.0f32, 9000.0f32] {
+        let .Some(edge) = s.move_divider(moved, to, 0.0) else { assert(false); return }
+        moved = edge
+        for i in 0u64..3u64 {
+            let px = s.pane_px(i)
+            assert(s.metrics.grid_for(px.w, px.h).cols >= MIN_PANE_COLS)
+        }
+    }
+
+    // Closing a pane with uneven sizes still fills its space.
+    assert(s.close_pane(1u64))
+    assert(tab_area(s) == 1.0)
+    assert(s.close_pane(0u64))
+    assert(s.panes[0u64].rect == ui.Rect { x: 0.0, y: 0.0, w: 1.0, h: 1.0 })
+    // The line is gone, so a drag that is still going on ends.
+    assert(s.move_divider(moved, 100.0, 0.0) is .None)
+}
+
+test "borders in the all-terminals view can be dragged too" {
+    let s = TerminalSession.new(60u64, 200u64)
+    for name in ["a", "b", "c", "d"] { let _ = s.open_tab(name) }
+    s.layout = .Grid
+    let .Some(d) = s.divider_at(s.view_w * 0.5, s.view_h * 0.2) else { assert(false); return }
+    assert(s.move_divider(d, s.view_w * 0.25, 0.0) is .Some(_))
+    // One straight line: both rows follow. The tabs themselves are not touched.
+    assert(s.shown_rect(0u64).w == 0.25 && s.shown_rect(2u64).w == 0.25)
+    assert(tab_area(s) == 1.0)
+    assert(s.panes[0u64].rect.w == 1.0)
+
+    s.layout = .Stacked
+    assert(s.shown_rect(1u64) == ui.Rect { x: 0.0, y: 0.25, w: 1.0, h: 0.25 })
+    s.layout = .Grid
+    assert(s.shown_rect(0u64).w == 0.25)
+    // Another terminal: equal sizes again.
+    assert(s.close_pane(3u64))
+    let _ = s.open_tab("e")
+    assert(s.shown_rect(0u64).w == 0.5)
+}
