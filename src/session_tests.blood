@@ -9,7 +9,7 @@ test "ticket01_session_seam_plain_text_and_newlines" {
 
     let actions: Vec<ui.terminal.PaneAction> = []
     let bytes = std.bytes.of_str("hello bloody\r\nline two")
-    s.feed_tab(0u64, bytes.view_of(), 1_000u64, mut actions)
+    s.feed_pane(0u64, bytes.view_of(), 1_000u64, mut actions)
 
     assert(s.active_row_text(0u64).starts_with("hello bloody"))
     assert(s.active_row_text(1u64).starts_with("line two"))
@@ -73,7 +73,7 @@ test "ticket02_truecolor_and_text_attributes" {
 
     // Bold + Italic + Underline + 24-bit TrueColor fg(255,128,64) bg(10,20,30)
     let seq = std.bytes.of_str("\x1b[1;3;4;38;2;255;128;64;48;2;10;20;30mA\x1b[0m")
-    s.feed_tab(0u64, seq.view_of(), 1_000u64, mut actions)
+    s.feed_pane(0u64, seq.view_of(), 1_000u64, mut actions)
 
     assert(s.active_row_text(0u64).starts_with("A"))
     let st = s.active_style_at(0u64, 0u64)
@@ -91,25 +91,25 @@ test "ticket02_split_utf8_and_alt_screen_and_sync_output" {
 
     // Primary screen text + split UTF-8 box-drawing char '─' (E2 94 80) across 3 chunks
     let p0 = std.bytes.of_str("PRIMARY ")
-    s.feed_tab(0u64, p0.view_of(), 1_000u64, mut actions)
+    s.feed_pane(0u64, p0.view_of(), 1_000u64, mut actions)
     let c1: Vec<u8> = [0xE2u8]
     let c2: Vec<u8> = [0x94u8]
     let c3: Vec<u8> = [0x80u8]
-    s.feed_tab(0u64, c1.view_of(), 2_000u64, mut actions)
-    s.feed_tab(0u64, c2.view_of(), 3_000u64, mut actions)
-    s.feed_tab(0u64, c3.view_of(), 4_000u64, mut actions)
+    s.feed_pane(0u64, c1.view_of(), 2_000u64, mut actions)
+    s.feed_pane(0u64, c2.view_of(), 3_000u64, mut actions)
+    s.feed_pane(0u64, c3.view_of(), 4_000u64, mut actions)
     assert(s.active_row_text(0u64).contains("PRIMARY"))
     assert(s.active_row_text(0u64).contains("─"))
 
     // Enter alternate screen (?1049h) + home cursor + synchronized output (?2026h/?2026l)
     let alt_on = std.bytes.of_str("\x1b[?1049h\x1b[H\x1b[?2026hALT_FRAME\x1b[?2026l")
-    s.feed_tab(0u64, alt_on.view_of(), 5_000u64, mut actions)
+    s.feed_pane(0u64, alt_on.view_of(), 5_000u64, mut actions)
     assert(s.active_is_alt_screen())
     assert(s.active_row_text(0u64).starts_with("ALT_FRAME"))
 
     // Leave alternate screen (?1049l) -> restores primary screen
     let alt_off = std.bytes.of_str("\x1b[?1049l")
-    s.feed_tab(0u64, alt_off.view_of(), 6_000u64, mut actions)
+    s.feed_pane(0u64, alt_off.view_of(), 6_000u64, mut actions)
     assert(!s.active_is_alt_screen())
     assert(s.active_row_text(0u64).contains("PRIMARY"))
 }
@@ -127,18 +127,18 @@ test "ticket03_bounded_scrollback_and_bracketed_paste" {
         chunk.push_str("scrollback line payload\r\n")
     }
     for batch in 0u64..120u64 {
-        s.feed_tab(0u64, chunk.view_of(), 10_000u64 + batch, mut actions)
+        s.feed_pane(0u64, chunk.view_of(), 10_000u64 + batch, mut actions)
     }
     assert(s.active_scrollback_len() < 7000u64)
     assert(s.active_scrollback_len() > 0u64)
 
     // Enable bracketed paste (?2004h) and paste multi-line prompt (confirm SafePaste if prompted)
     let bp_on = std.bytes.of_str("\x1b[?2004h")
-    s.feed_tab(0u64, bp_on.view_of(), 20_000u64, mut actions)
+    s.feed_pane(0u64, bp_on.view_of(), 20_000u64, mut actions)
     let paste_acts: Vec<ui.terminal.PaneAction> = []
-    s.handle_active_input(.Paste("line1\nline2"), 21_000u64, mut paste_acts)
+    s.handle_input(0u64, .Paste("line1\nline2"), 21_000u64, mut paste_acts)
     if paste_acts.len() == 0u64 {
-        s.tabs[0u64].pane.confirm_paste(mut paste_acts)
+        s.panes[0u64].pane.confirm_paste(mut paste_acts)
     }
     let saw_bracketed = false
     for act in move paste_acts {
@@ -165,7 +165,7 @@ test "ticket04_multitab_osc_titles_and_shortcuts" {
     // OSC 2 dynamic title update on active tab
     let acts: Vec<ui.terminal.PaneAction> = []
     let osc = std.bytes.of_str("\x1b]2;OpenCode - bloody\x07")
-    s.feed_tab(2u64, osc.view_of(), 1_000u64, mut acts)
+    s.feed_pane(2u64, osc.view_of(), 1_000u64, mut acts)
     assert(s.active_title() == "OpenCode - bloody")
 
     // Tab navigation & close
@@ -173,26 +173,16 @@ test "ticket04_multitab_osc_titles_and_shortcuts" {
     assert(s.active == 0u64)
     s.prev_tab()
     assert(s.active == 2u64)
-    assert(s.close_tab(1u64))
+    assert(s.close_pane(1u64))
     assert(s.tab_count() == 2u64)
 
-    // Shortcut decoding for tabs, agents, and zoom
+    // Shortcut decoding for tabs and zoom
     let ctrl_shift = vt.KeyMods { ctrl: true, shift: true }
-    let ctrl_alt = vt.KeyMods { ctrl: true, alt: true }
     let ctrl_only = vt.KeyMods { ctrl: true }
     assert(match_shortcut(.Char(0x74u32), ctrl_shift) == .Some(.NewShellTab))
-    assert(match_shortcut(.Char(0x77u32), ctrl_shift) == .Some(.CloseActiveTab))
+    assert(match_shortcut(.Char(0x77u32), ctrl_shift) == .Some(.ClosePane))
     assert(match_shortcut(.Tab, ctrl_only) == .Some(.NextTab))
     assert(match_shortcut(.Tab, ctrl_shift) == .Some(.PrevTab))
-    assert(match_shortcut(.Char(0x31u32), ctrl_alt) == .Some(.LaunchAgent(1u8)))
-    assert(match_shortcut(.Char(0x34u32), ctrl_alt) == .Some(.LaunchAgent(4u8)))
-
-    // Hybrid agent launcher uses lightweight cmd.exe + UTF-8 codepage
-    let (agent_prog, agent_args) = agent_shell_cmd("claude")
-    assert(agent_prog.ends_with("cmd.exe"))
-    assert(agent_args.len() == 2u64)
-    assert(agent_args[0u64] == "/k")
-    assert(agent_args[1u64] == "chcp 65001>nul && claude")
 }
 
 // ---- Ticket 05: SGR Mouse Forwarding & Font Zoom ----
@@ -204,10 +194,11 @@ test "ticket05_sgr_mouse_and_font_zoom" {
 
     // Enable X10 + SGR mouse reporting (?1000h + ?1006h)
     let mouse_on = std.bytes.of_str("\x1b[?1000h\x1b[?1006h")
-    s.feed_tab(0u64, mouse_on.view_of(), 1_000u64, mut acts)
+    s.feed_pane(0u64, mouse_on.view_of(), 1_000u64, mut acts)
 
     let m_acts: Vec<ui.terminal.PaneAction> = []
-    s.handle_active_input(
+    s.handle_input(
+        0u64,
         .PointerDown {
             button: .Left,
             col: 5u64,
@@ -254,6 +245,135 @@ test "ticket05_sgr_mouse_and_font_zoom" {
     s.set_measured_metrics(custom, 14.0)
     assert(s.font_size_pt == 14.0)
     assert(s.metrics == custom)
-    assert(s.tabs[0u64].pane.metrics == custom)
-    assert(s.tabs[1u64].pane.metrics == custom)
+    assert(s.panes[0u64].pane.metrics == custom)
+    assert(s.panes[1u64].pane.metrics == custom)
+}
+
+test "idle background tab compresses its scrollback" {
+    let s = TerminalSession.new(24u64, 80u64)
+    let _ = s.open_tab("background")
+    let _ = s.open_tab("active")
+    assert(s.active == 1u64)
+    let acts: Vec<ui.terminal.PaneAction> = []
+    for i in 0u64..4000u64 {
+        let line = std.bytes.of_str("line $i of some agent output\r\n")
+        s.feed_pane(0u64, line.view_of(), 1u64, mut acts)
+    }
+    let pages: u64 = 0u64
+    for t in 0u64..20u64 {
+        s.tick_pane(0u64, 4_000_000_000u64 + t * 20_000_000u64, mut acts)
+        pages += s.panes[0u64].pane.last_tick_compressed_pages()
+    }
+    assert(pages > 0u64)
+}
+
+test "splits fill the tab, take focus, and give their space back" {
+    let s = TerminalSession.new(40u64, 160u64)
+    let _ = s.open_tab("first")
+    let _ = s.open_tab("second")
+    // Second tab: left | right-top / right-bottom
+    assert(s.split("right", .Right) == .Some(2u64))
+    assert(s.split("bottom", .Down) == .Some(3u64))
+    assert(s.tab_count() == 2u64)
+    assert(s.active == 3u64)
+    let area: f32 = 0.0
+    for i in 1u64..4u64 { area += s.panes[i].rect.w * s.panes[i].rect.h }
+    assert(area == 1.0)
+
+    assert(s.focus_dir(.Up))
+    assert(s.panes[s.active].title == "right")
+    assert(s.focus_dir(.Left))
+    assert(s.panes[s.active].title == "second")
+    assert(!s.focus_dir(.Left))
+    assert(s.pane_at(s.view_w - 2.0, s.view_h - 2.0) == .Some(3u64))
+
+    // Leaving the tab and coming back keeps its focused pane.
+    s.next_tab()
+    assert(s.active_title() == "first")
+    s.prev_tab()
+    assert(s.active_title() == "second")
+
+    // Closing the left pane: both right panes widen over it.
+    assert(s.close_pane(1u64))
+    assert(s.panes[1u64].rect == ui.Rect { x: 0.0, y: 0.0, w: 1.0, h: 0.5 })
+    assert(s.panes[2u64].rect == ui.Rect { x: 0.0, y: 0.5, w: 1.0, h: 0.5 })
+    assert(s.is_visible(s.active))
+
+    // A pane that exits in another tab must not move the keyboard.
+    let active_id = s.panes[s.active].id
+    assert(s.close_pane(0u64))
+    assert(s.panes[s.active].id == active_id)
+
+    assert(s.close_pane(0u64))
+    assert(s.close_pane(0u64))
+    assert(s.tab_count() == 0u64)
+    assert(!s.can_split(.Right))
+    assert(s.active_title() == "Bloody")
+    assert(s.open_tab("again") == .Some(0u64))
+}
+
+test "split refuses panes that would be too small" {
+    let s = TerminalSession.new(24u64, 60u64)
+    let _ = s.open_tab("cmd")
+    assert(s.split("a", .Right) is .Some(_))
+    assert(s.split("b", .Right) is .None)
+}
+
+test "split and pane focus shortcuts" {
+    let alt = vt.KeyMods { alt: true }
+    let alt_shift = vt.KeyMods { alt: true, shift: true }
+    assert(match_shortcut(.Char(0x3Du32), alt_shift) == .Some(.Split(.Right)))
+    assert(match_shortcut(.Char(0x5Fu32), alt_shift) == .Some(.Split(.Down)))
+    assert(match_shortcut(.Left, alt) == .Some(.FocusPane(.Left)))
+    assert(match_shortcut(.Left, vt.KeyMods {}) == .None)
+    assert(match_shortcut(.Char(0x76u32), vt.KeyMods { ctrl: true }) == .Some(.Paste))
+    assert(match_shortcut(.Char(0x76u32), vt.KeyMods {}) == .None)
+}
+
+test "tab names are short" {
+    assert(short_title("C:\\Windows\\System32\\cmd.exe") == "cmd")
+    assert(short_title("C:\\WINDOWS\\system32\\cmd.EXE - claude") == "claude")
+    assert(short_title("Administrator: C:\\Windows\\System32\\cmd.exe") == "cmd")
+    assert(short_title("C:\\Program Files\\PowerShell\\7\\pwsh.exe") == "pwsh")
+    assert(short_title("Windows PowerShell") == "Windows PowerShell")
+    assert(short_title("\u{2733} Fix the login page and its tests") == "\u{2733} Fix the login page a\u{2026}")
+}
+
+test "layouts show every terminal at once and give the tabs back" {
+    let s = TerminalSession.new(40u64, 160u64)
+    let _ = s.open_tab("a")
+    let _ = s.open_tab("b")
+    let _ = s.split("b2", .Right)
+    let _ = s.open_tab("c")
+    let _ = s.switch_tab(0u64)
+    assert(!s.is_visible(1u64))
+
+    s.layout = .SideBySide
+    for i in 0u64..4u64 { assert(s.is_visible(i)) }
+    assert(s.shown_rect(3u64) == ui.Rect { x: 0.75, y: 0.0, w: 0.25, h: 1.0 })
+    assert(s.focus_dir(.Right))
+    assert(s.active_title() == "b")
+    s.layout = .Stacked
+    assert(s.shown_rect(0u64) == ui.Rect { x: 0.0, y: 0.0, w: 1.0, h: 0.25 })
+    s.layout = .Grid
+    assert(s.shown_rect(3u64) == ui.Rect { x: 0.5, y: 0.5, w: 0.5, h: 0.5 })
+
+    // Three in a grid: the last one takes the whole bottom row.
+    assert(s.close_pane(0u64))
+    assert(s.shown_rect(2u64) == ui.Rect { x: 0.0, y: 0.5, w: 1.0, h: 0.5 })
+    // Pixels meet with no gap or overlap, whatever the window width.
+    s.layout = .SideBySide
+    for w in 900u64..960u64 {
+        s.view_w = w.to_f32()
+        let (p, q, r) = (s.pane_px(0u64), s.pane_px(1u64), s.pane_px(2u64))
+        assert(p.x == 0.0 && p.x + p.w == q.x && q.x + q.w == r.x && r.x + r.w == s.view_w)
+    }
+
+    // Too narrow for a row: falls back to the grid.
+    s.view_w = 300.0
+    assert(s.shown_rect(2u64).y == 0.5)
+
+    s.layout = .Tabs
+    assert(s.shown_rect(1u64) == ui.Rect { x: 0.5, y: 0.0, w: 0.5, h: 1.0 })
+    assert(!s.is_visible(2u64))
 }

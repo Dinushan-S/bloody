@@ -2,10 +2,19 @@ Package {
     name: "tinyterm"
     version: "0.1.0"
     entry: "tinyterm.main.main"
-    ffi: Ffi {}
+    ffi: Ffi {
+        symbols: ["SetEnvironmentVariableA", "bloody_see_through", "bloody_clipboard_png"]
+        windows: Link {
+            c_sources: ["src/win.c"]
+            libs: ["dwmapi", "gdiplus", "user32"]
+            // Opens as a window only, with no console behind it. gdiplus loads on the first image paste.
+            ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS", "-Wl,/DELAYLOAD:gdiplus.dll"]
+        }
+    }
     windows: Windows {
-        product: "TinyTerm"
-        description: "Lightweight multi-tab Windows terminal for AI coding agents"
+        icon: "bloody.ico"
+        product: "Bloody"
+        description: "Bloody"
     }
     deps: [
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }

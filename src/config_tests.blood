@@ -1,0 +1,34 @@
+namespace tinyterm.config
+
+test "hex colours" {
+    assert(parse_hex("#1a2B3c") == .Some(vt.Rgb { r: 26u8, g: 43u8, b: 60u8 }))
+    assert(parse_hex("ffffff") == .Some(vt.Rgb { r: 255u8, g: 255u8, b: 255u8 }))
+    assert(parse_hex("") == .None)
+    assert(parse_hex("#12345g") == .None)
+    assert(parse_hex("red") == .None)
+}
+
+test "theme overrides and opacity limits" {
+    let c = Config { theme: "light", opacity: 0.0, colors: Colors { background: "#102030", ansi: ["#010203"] } }
+    let t = c.to_theme()
+    assert(t.bg == vt.Rgb { r: 16u8, g: 32u8, b: 48u8 })
+    assert(t.fg == ui.terminal.Theme.light().fg)
+    assert(t.ansi[0u64] == vt.Rgb { r: 1u8, g: 2u8, b: 3u8 })
+    assert(c.alpha() > 0.05)
+    c.transparent = false
+    assert(c.alpha() == 1.0)
+}
+
+test "config file: first run, partial file, broken file" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("bloody") catch { _e => { assert(false); return } }
+        let file = "${tmp.path()}/sub/config.json"
+        assert(load(file) == .Some(Config {}))
+        assert(std.sys.Fs.exists(file) ?? false)
+        let _ = try { std.sys.write_text(file, "\u{FEFF}{\"theme\": \"light\"}")?; true } catch { _e => false }
+        assert(load(file) == .Some(Config { theme: "light" }))
+        let _ = try { std.sys.write_text(file, "{ oops")?; true } catch { _e => false }
+        assert(load(file) is .None)
+        tmp.close_quiet()
+    }
+}

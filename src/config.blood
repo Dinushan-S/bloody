@@ -1,0 +1,94 @@
+namespace tinyterm.config
+
+/// Colour overrides as "#RRGGBB". An empty value keeps the theme's own colour.
+@derive(std.Json, Eq, Show)
+pub struct Colors {
+    pub background: str = ""
+    pub foreground: str = ""
+    pub cursor: str = ""
+    pub ansi: Vec<str> = []
+}
+
+/// `%APPDATA%\Bloody\config.json`. Missing keys use these defaults.
+@derive(std.Json, Eq, Show)
+pub struct Config {
+    pub theme: str = "dark"
+    pub transparent: bool = true
+    pub opacity: f64 = 0.8
+    pub font_size: f64 = 13.0
+    pub colors: Colors = Colors {}
+}
+
+/// `#RRGGBB` or `RRGGBB` to a colour; `.None` for anything else.
+pub fn parse_hex(text: str) -> Option<vt.Rgb> {
+    let start: u64 = if text.starts_with("#") { 1u64 } else { 0u64 }
+    if text.len() != start + 6u64 {
+        return .None
+    }
+    let n: u32 = 0u32
+    for i in start..text.len() {
+        let c = text.byte(i).to_u32()
+        let digit: u32 = if c >= 48u32 && c <= 57u32 {
+            c - 48u32
+        } else if c >= 97u32 && c <= 102u32 {
+            c - 87u32
+        } else if c >= 65u32 && c <= 70u32 {
+            c - 55u32
+        } else {
+            return .None
+        }
+        n = n * 16u32 + digit
+    }
+    .Some(vt.Rgb { r: (n >> 16).to_u8(), g: ((n >> 8) & 255u32).to_u8(), b: (n & 255u32).to_u8() })
+}
+
+pub fn Config.kind(c: Config) -> ui.terminal.ThemeKind {
+    if c.theme == "light" { .Light } else { .Dark }
+}
+
+/// The dark or light preset with the user's colours on top.
+pub fn Config.to_theme(c: Config) -> ui.terminal.Theme {
+    let t = ui.terminal.Theme.for_kind(c.kind())
+    if parse_hex(c.colors.background) is .Some(rgb) {
+        t.bg = rgb
+        t.cursor_text = rgb
+    }
+    if parse_hex(c.colors.foreground) is .Some(rgb) { t.fg = rgb }
+    if parse_hex(c.colors.cursor) is .Some(rgb) { t.cursor = rgb }
+    for i in 0u64..std.num.min(c.colors.ansi.len(), 16u64) {
+        if parse_hex(c.colors.ansi[i]) is .Some(rgb) { t.ansi[i] = rgb }
+    }
+    t
+}
+
+/// Background alpha to draw with. Never below 0.1, so the window cannot vanish.
+pub fn Config.alpha(c: Config) -> f32 {
+    if !c.transparent { return 1.0 }
+    std.num.clamp(c.opacity, 0.1, 1.0).to_f32()
+}
+
+pub fn path() -> Option<str> needs { std.sys.Env } {
+    if std.sys.Env.var("APPDATA") is .Some(dir) { .Some("$dir\\Bloody\\config.json") } else { .None }
+}
+
+/// Reads the config, writing a default file on first run. `.None` means the file exists but is
+/// not usable: the caller must then not save over it.
+pub fn load(file: str) -> Option<Config> needs { std.sys.Fs } {
+    if !(std.sys.Fs.exists(file) ?? false) {
+        let c = Config {}
+        save(file, c)
+        return .Some(move c)
+    }
+    let text = std.sys.Fs.read_text(file) ?? ""
+    // Notepad and PowerShell can put a byte order mark first.
+    let body = if text.starts_with("\u{FEFF}") { text[3u64..text.len()].clone() } else { text }
+    let c: Option<Config> = try { .Some(std.json.decode<Config>(body)?) } catch { _e => .None }
+    c
+}
+
+pub fn save(file: str, c: Config) needs { std.sys.Fs } {
+    let text = std.json.format_pretty(std.json.encode(c)) ?? ""
+    if text.is_empty() { return }
+    let dir = std.path.parent(file.replace("\\", "/")) ?? ""
+    let _ = try { std.sys.Fs.make_dir_all(dir)?; std.sys.write_text(file, text)?; true } catch { _e => false }
+}

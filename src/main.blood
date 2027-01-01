@@ -2,80 +2,144 @@ namespace tinyterm.main
 
 @derive(Copy, Eq)
 pub enum AppMsg {
-    Noop
     NewShellTab
-    LaunchAgent(u8)
+    NewPowerShellTab
+    /// Tab ids, not positions.
     SelectTab(u64)
     CloseTab(u64)
+    SetTransparent(bool)
+    SetLayout(tinyterm.session.Layout)
 }
 
 pub struct BloodyApp {
     pub session: tinyterm.session.TerminalSession
+    pub config: tinyterm.config.Config
+    /// Shown in the tab bar when the config file cannot be used.
+    pub notice: str
     pub pending_msg: Option<AppMsg>
+}
+
+/// Blends the theme's background toward its text colour, so the bar follows any theme.
+priv fn shade(t: ui.terminal.Theme, amount: f32, alpha: f32) -> ui.Color {
+    let bg = ui.terminal.srgb_to_ui(t.bg, 1.0)
+    ui.Color.over_srgb(bg, ui.terminal.srgb_to_ui(t.fg, 1.0), amount).with_alpha(alpha)
 }
 
 impl ui.App<AppMsg> for BloodyApp {
     fn draw(s: BloodyApp, mut v: ui.View<AppMsg>) {
-        let bar_bg = ui.Color.from_rgb(0x161923u32, 1.0)
-        let tab_bg = ui.Color.from_rgb(0x232736u32, 1.0)
-        let tab_active_bg = ui.Color.from_rgb(0x333B57u32, 1.0)
-        let text_fg = ui.Color.from_rgb(0xDCE3F5u32, 1.0)
-        let muted_fg = ui.Color.from_rgb(0x8F99B8u32, 1.0)
-
-        let bar_style = v.style(ui.Style { bg: .Some(bar_bg) })
+        let t = s.session.theme
+        let text_fg = shade(t, 0.95, 1.0)
+        let muted_fg = shade(t, 0.62, 1.0)
+        let small = ui.Font { size_pt: 11.0 }
+        let bar_style = v.style(ui.Style { bg: .Some(shade(t, 0.03, s.session.bg_alpha)) })
         let btn_style = v.style(ui.Style {
-            bg: .Some(tab_bg),
+            bg: .Some(shade(t, 0.10, 1.0)),
             color: .Some(text_fg),
             radius: 4.0,
-            pad: ui.Insets.xy(8.0, 4.0),
+            pad: ui.Insets.xy(7.0, 2.0),
+            font: small,
         })
         let active_style = v.style(ui.Style {
-            bg: .Some(tab_active_bg),
+            bg: .Some(shade(t, 0.22, 1.0)),
             color: .Some(text_fg),
             radius: 4.0,
-            pad: ui.Insets.xy(10.0, 4.0),
+            pad: ui.Insets.xy(4.0, 2.0),
+            font: small,
         })
         let inactive_style = v.style(ui.Style {
-            bg: .Some(tab_bg),
+            bg: .Some(shade(t, 0.10, 1.0)),
             color: .Some(muted_fg),
             radius: 4.0,
-            pad: ui.Insets.xy(10.0, 4.0),
+            pad: ui.Insets.xy(4.0, 2.0),
+            font: small,
         })
+        let icon_base = ui.Style { radius: 4.0, pad: ui.Insets.xy(5.0, 0.0), font: ui.Font { size_pt: 15.0 } }
+        let icon = v.style(ui.Style { bg: .Some(shade(t, 0.10, 1.0)), color: .Some(muted_fg), ..icon_base })
+        let icon_lit = v.style(ui.Style { bg: .Some(shade(t, 0.30, 1.0)), color: .Some(text_fg), ..icon_base })
+        let clip_style = v.style(ui.Style { clip_children: true })
 
         v.col("root", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             v.row("tabbar", ui.Box {
                 w: .Fill,
                 h: .Fixed(tinyterm.session.TAB_BAR_H_PT),
                 gap: 4.0,
-                pad: ui.Insets.xy(6.0, 4.0),
+                pad: ui.Insets.xy(4.0, 3.0),
                 style: bar_style,
             }) { mut v =>
-                for i in 0u64..s.session.tabs.len() {
-                    let is_active = i == s.session.active
-                    let st = if is_active { active_style } else { inactive_style }
-                    let label = s.session.tabs[i].title.clone()
-                    v.row("tab_$i", ui.Box { w: .Hug, h: .Fill, gap: 6.0, style: st }) { mut v =>
-                        v.text("tab_t_$i", label, st)
-                        v.on_click(AppMsg.SelectTab(i))
-                        v.text("tab_x_$i", "x", st)
-                        v.on_click(AppMsg.CloseTab(i))
+                // Clipped, so many tabs cannot push the checkbox out of the corner.
+                v.row("tabs", ui.Box { w: .Fill, h: .Fill, gap: 4.0, style: clip_style }) { mut v =>
+                    for id in s.session.tab_ids() {
+                        let .Some(i) = s.session.tab_pane(id) else { continue }
+                        let st = if i == s.session.active { active_style } else { inactive_style }
+                        v.row("tab_$id", ui.Box { w: .Hug, h: .Fill, pad: ui.Insets.xy(3.0, 0.0), style: st }) { mut v =>
+                            v.text("tab_t_$id", s.session.panes[i].title.clone(), st)
+                            v.on_click(AppMsg.SelectTab(id))
+                            v.text("tab_x_$id", "x", st)
+                            v.on_click(AppMsg.CloseTab(id))
+                        }
                     }
+                    v.text("btn_plus", "+", btn_style)
+                    v.on_click(AppMsg.NewShellTab)
+                    v.text("btn_pws", "pws", btn_style)
+                    v.on_click(AppMsg.NewPowerShellTab)
                 }
-                v.text("btn_plus", "+", btn_style)
-                v.on_click(AppMsg.NewShellTab)
-                v.text("btn_claude", "claude", btn_style)
-                v.on_click(AppMsg.LaunchAgent(1u8))
-                v.text("btn_codex", "codex", btn_style)
-                v.on_click(AppMsg.LaunchAgent(2u8))
-                v.text("btn_opencode", "opencode", btn_style)
-                v.on_click(AppMsg.LaunchAgent(3u8))
-                v.text("btn_agy", "agy", btn_style)
-                v.on_click(AppMsg.LaunchAgent(4u8))
+                if !s.notice.is_empty() {
+                    v.text("notice", s.notice.clone(), btn_style)
+                }
+                // Show every terminal at once; the lit button goes back to tabs.
+                let layouts: [(str, tinyterm.session.Layout); 3] = [
+                    ("\u{25A5}", .SideBySide),
+                    ("\u{25A4}", .Stacked),
+                    ("\u{25A6}", .Grid),
+                ]
+                for l in layouts {
+                    let lit = s.session.layout == l.1
+                    let next: tinyterm.session.Layout = if lit { .Tabs } else { l.1 }
+                    v.button_styled("layout_${l.0}", l.0, if lit { icon_lit } else { icon }, AppMsg.SetLayout(next))
+                }
+                let on = s.session.bg_alpha < 1.0
+                let mark = if on { "\u{2611}" } else { "\u{2610}" }
+                v.toggle_styled("transparent", "$mark Transparent", on, btn_style, |next: bool| -> AppMsg { AppMsg.SetTransparent(next) })
             }
 
-            v.col("viewport", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-                if s.session.tabs.len() > 0u64 {
-                    ui.terminal.view_pane(s.session.tabs[s.session.active].pane, mut v)
+            if s.session.panes.len() == 0u64 {
+                let empty_style = v.style(ui.Style { bg: .Some(shade(t, 0.0, s.session.bg_alpha)) })
+                let plus_style = v.style(ui.Style {
+                    bg: .Some(shade(t, 0.10, 1.0)),
+                    hover_bg: .Some(shade(t, 0.22, 1.0)),
+                    color: .Some(text_fg),
+                    radius: 10.0,
+                    pad: ui.Insets.xy(26.0, 14.0),
+                    font: ui.Font { size_pt: 30.0 },
+                })
+                v.col("empty", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: empty_style }) { mut v =>
+                    v.button_styled("empty_plus", "+", plus_style, AppMsg.NewShellTab)
+                }
+                return
+            }
+
+            v.stack("viewport", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                let line = v.style(ui.Style { bg: .Some(shade(t, 0.30, 1.0)) })
+                for i in 0u64..s.session.panes.len() {
+                    if !s.session.is_visible(i) { continue }
+                    let px = s.session.pane_px(i)
+                    let id = s.session.panes[i].id
+                    let at = ui.Insets { left: px.x, top: px.y }
+                    v.col("pane_$id", ui.Box { w: .Fill, h: .Fill, pad: at }) { mut v =>
+                        v.col("pane_box", ui.Box { w: .Fixed(px.w), h: .Fixed(px.h) }) { mut v =>
+                            ui.terminal.view_pane(s.session.panes[i].pane, mut v)
+                        }
+                    }
+                    if px.x > 0.0 {
+                        v.col("line_x_$id", ui.Box { w: .Fill, h: .Fill, pad: at }) { mut v =>
+                            v.rect("l", ui.Box { w: .Fixed(1.0), h: .Fixed(px.h), style: line })
+                        }
+                    }
+                    if px.y > 0.0 {
+                        v.col("line_y_$id", ui.Box { w: .Fill, h: .Fill, pad: at }) { mut v =>
+                            v.rect("l", ui.Box { w: .Fixed(px.w), h: .Fixed(1.0), style: line })
+                        }
+                    }
                 }
             }
         }
@@ -86,33 +150,40 @@ impl ui.App<AppMsg> for BloodyApp {
     }
 }
 
-priv fn spawn_live_tab(
+/// Starts a program in a new tab, or in half of the active pane when `split` is given.
+priv fn spawn_live(
     mut app: BloodyApp,
     mut ptys: Vec<ui.terminal.LocalSession>,
     label: str,
     program: str,
     args: [str],
     raw_win_args: Option<str>,
-) -> bool needs { pty.PtySys, std.os.Libc } {
-    if app.session.tabs.len() >= tinyterm.session.MAX_TABS {
-        return false
+    split: Option<tinyterm.session.Dir>,
+) needs { pty.PtySys, std.os.Libc } {
+    if app.session.panes.len() >= tinyterm.session.MAX_PANES {
+        return
+    }
+    if split is .Some(dir) && !app.session.can_split(dir) {
+        return
     }
     let size = vt.GridSize { rows: app.session.rows, cols: app.session.cols }
     let sess = ui.terminal.LocalSession.spawn(program, args, ".", size, raw_win_args) catch {
         _e => {
-            return false
+            return
         }
     }
-    if app.session.open_tab(label) is .Some(_idx) {
+    let opened = match split {
+        .Some(dir) => app.session.split(label, dir)
+        .None => app.session.open_tab(label)
+    }
+    if opened is .Some(_idx) {
         ptys.push_linear(move sess)
-        true
     } else {
         let _ = sess.kill_and_close()
-        false
     }
 }
 
-priv fn close_live_tab(
+priv fn close_live_pane(
     mut app: BloodyApp,
     mut ptys: Vec<ui.terminal.LocalSession>,
     idx: u64,
@@ -120,7 +191,7 @@ priv fn close_live_tab(
     if idx >= ptys.len() {
         return
     }
-    let _ = app.session.close_tab(idx)
+    let _ = app.session.close_pane(idx)
     let old = move ptys
     ptys = Vec.new_linear<ui.terminal.LocalSession>()
     let cur: u64 = 0u64
@@ -178,18 +249,13 @@ priv fn apply_font_zoom(
     cur_w: f32,
     cur_h: f32,
     now_ns: u64,
-) needs { pty.PtySys, std.os.Libc, ui.WindowHost } {
+) needs { pty.PtySys, std.os.Libc, ui.WindowHost, Win, std.sys.Env, std.sys.Clock } {
     if cur_h - tinyterm.session.TAB_BAR_H_PT <= 20.0 {
         return
     }
     let m = measure_mono_metrics(sh, next_pt)
     app.session.set_measured_metrics(m, next_pt)
     apply_viewport_resize(mut app, mut ptys, mut sh, cur_w, cur_h, now_ns)
-}
-
-priv fn sync_window_title(app: BloodyApp, sh: ui.Window) needs { ui.WindowHost } {
-    let t = app.session.active_title()
-    let _ = sh.set_title("Bloody - $t")
 }
 
 priv fn apply_viewport_resize(
@@ -199,7 +265,7 @@ priv fn apply_viewport_resize(
     cur_w: f32,
     cur_h: f32,
     now_ns: u64,
-) needs { pty.PtySys, std.os.Libc, ui.WindowHost } {
+) needs { pty.PtySys, std.os.Libc, ui.WindowHost, Win, std.sys.Env, std.sys.Clock } {
     let pane_h = cur_h - tinyterm.session.TAB_BAR_H_PT
     if pane_h <= 20.0 {
         return
@@ -207,57 +273,68 @@ priv fn apply_viewport_resize(
     let gs = app.session.metrics.grid_for(cur_w, pane_h)
     app.session.rows = gs.rows
     app.session.cols = gs.cols
-    for ti in 0u64..app.session.tabs.len() {
+    app.session.view_w = cur_w
+    app.session.view_h = pane_h
+    for i in 0u64..app.session.panes.len() {
+        let px = app.session.pane_px(i)
         let racts: Vec<ui.terminal.PaneAction> = []
-        app.session.tabs[ti].pane.handle_input(.Resize { width_pt: cur_w, height_pt: pane_h }, now_ns, mut racts)
-        drain_pane_actions(mut app, mut ptys, ti, mut sh, mut racts)
+        app.session.handle_input(i, .Resize { width_pt: px.w, height_pt: px.h }, now_ns, mut racts)
+        drain_pane_actions(mut app, mut ptys, i, mut sh, mut racts)
     }
+}
+
+/// Text on the clipboard, or the path of a PNG made from the image on it.
+priv fn clipboard_text(sh: ui.Window) -> Option<str> needs { ui.WindowHost, Win, std.sys.Env, std.sys.Clock } {
+    if sh.clipboard_read() is .Some(text) {
+        return .Some(text)
+    }
+    let .Some(dir) = std.sys.Env.var("TEMP") else { return .None }
+    let stamp = std.time.wall_ns() / 1_000_000i64
+    let file = "$dir\\bloody-$stamp.png"
+    if Win.clipboard_png(std.bytes.of_str(file)) == 0i32 {
+        return .None
+    }
+    .Some(if file.contains(" ") { "\"$file\"" } else { file })
 }
 
 priv fn drain_pane_actions(
     mut app: BloodyApp,
     mut ptys: Vec<ui.terminal.LocalSession>,
-    tab_idx: u64,
+    pane_idx: u64,
     mut sh: ui.Window,
     mut actions: Vec<ui.terminal.PaneAction>,
-) needs { pty.PtySys, std.os.Libc, ui.WindowHost } {
+) needs { pty.PtySys, std.os.Libc, ui.WindowHost, Win, std.sys.Env, std.sys.Clock } {
     let list = std.mem.take(mut actions)
     for act in move list {
         match move act {
             .SendBytes(b) => {
-                if tab_idx < ptys.len() {
-                    let _ = ptys[tab_idx].send(b.view_of()) catch { _e => 0u64 }
+                if pane_idx < ptys.len() {
+                    let _ = ptys[pane_idx].send(b.view_of()) catch { _e => 0u64 }
                 }
             }
             .ResizePty { size, pixels } => {
-                if tab_idx < ptys.len() {
-                    let _ = ptys[tab_idx].resize(size, pixels) catch { _e => () }
+                if pane_idx < ptys.len() {
+                    let _ = ptys[pane_idx].resize(size, pixels) catch { _e => () }
                 }
             }
             .CopyText(txt) => {
                 let _ = sh.clipboard_write(txt)
             }
             .RequestPaste => {
-                if sh.clipboard_read() is .Some(clip) {
+                if clipboard_text(sh) is .Some(clip) {
                     let paste_acts: Vec<ui.terminal.PaneAction> = []
-                    app.session.tabs[tab_idx].pane.handle_input(.Paste(clip), std.perf.now_ns(), mut paste_acts)
+                    app.session.handle_input(pane_idx, .Paste(clip), std.perf.now_ns(), mut paste_acts)
                     for pa in move paste_acts {
                         if move pa is .SendBytes(pb) {
-                            if tab_idx < ptys.len() {
-                                let _ = ptys[tab_idx].send(pb.view_of()) catch { _e => 0u64 }
+                            if pane_idx < ptys.len() {
+                                let _ = ptys[pane_idx].send(pb.view_of()) catch { _e => 0u64 }
                             }
                         }
                     }
                 }
             }
-            .TitleChanged(t) => {
-                if !t.is_empty() && tab_idx < app.session.tabs.len() {
-                    app.session.tabs[tab_idx].title = t.clone()
-                    if tab_idx == app.session.active {
-                        sync_window_title(app, sh)
-                    }
-                }
-            }
+            // `feed_pane` keeps titles.
+            .TitleChanged(_t) => {}
             .OpenLink(_l) => {}
             .Bell => {}
             .CwdChanged(_c) => {}
@@ -267,31 +344,48 @@ priv fn drain_pane_actions(
     }
 }
 
-priv fn launch_agent_by_id(
+/// Opens the default shell: cmd uses ~3 MB of RAM, PowerShell ~23 MB.
+priv fn launch_cmd(
     mut app: BloodyApp,
     mut ptys: Vec<ui.terminal.LocalSession>,
-    kind: u8,
+    split: Option<tinyterm.session.Dir>,
 ) needs { pty.PtySys, std.os.Libc } {
-    let name = match kind {
-        1u8 => "claude"
-        2u8 => "codex"
-        3u8 => "opencode"
-        _ => "agy"
-    }
-    let (p, a) = tinyterm.session.agent_shell_cmd(name)
-    let raw = "/k chcp 65001>nul && $name"
-    let _ = spawn_live_tab(mut app, mut ptys, name, p, a.view_of(), .Some(raw))
+    let raw = "/k chcp 65001>nul"
+    spawn_live(mut app, mut ptys, "cmd", "C:\\Windows\\System32\\cmd.exe", ["/k", "chcp 65001>nul"], .Some(raw), split)
+}
+
+/// Applies the config's colours and transparency to the window and every pane.
+priv fn apply_look(mut app: BloodyApp, sh: ui.Window) needs { Win } {
+    let alpha = app.config.alpha()
+    app.session.set_look(move app.config.to_theme(), app.config.kind(), alpha)
+    let _ = Win.see_through(sh.host_handle(), if alpha < 1.0 { 1i32 } else { 0i32 })
+}
+
+extern service Win {
+    fn set_var(name: std.ffi.CStr, value: std.ffi.CStr) -> i32 = "SetEnvironmentVariableA"
+    fn see_through(host: u64, on: i32) -> i32 = "bloody_see_through"
+    fn clipboard_png(path: [u8]) -> i32 = "bloody_clipboard_png"
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, ui.WindowHost, pty.PtySys, std.os.Libc } {
+    provide { std.sys.Host, ui.WindowHost, pty.PtySys, std.os.Libc, Win } {
+        // ClearType keeps extra 16 MB glyph atlases (~48 MB RAM); grayscale text avoids them.
+        // Must run before Window.open. Set BLOOD_UI_CLEARTYPE=1 to opt back in.
+        if std.sys.Env.var("BLOOD_UI_CLEARTYPE") is .None {
+            let _ = Win.set_var(c"BLOOD_UI_CLEARTYPE", c"0")
+        }
+        let config_path = tinyterm.config.path() ?? ""
+        let loaded = tinyterm.config.load(config_path)
+        let config_ok = loaded.is_some()
+        let config = loaded ?? tinyterm.config.Config {}
+        let font_pt = tinyterm.session.clamp_font_pt(config.font_size.to_f32(), 0.0)
         let win_w: f32 = 1040.0
         let win_h: f32 = 680.0
         let sh = ui.Window.open(
             win_w,
             win_h,
             "Bloody",
-            .Dark,
+            if config.theme == "light" { .Light } else { .Dark },
             ui.SurfaceMode.Standard { min_w_pt: 420.0, min_h_pt: 260.0 },
         )
         if !sh.is_open() {
@@ -299,24 +393,23 @@ pub fn main() -> u8 {
         }
         defer sh.close()
 
-        let scene = ui.Scene.open<AppMsg>(4096u64, win_w, win_h)
-        let metrics = measure_mono_metrics(sh, tinyterm.session.DEFAULT_FONT_PT)
+        let scene = ui.Scene.open<AppMsg>(256u64, win_w, win_h)
+        let metrics = measure_mono_metrics(sh, font_pt)
         let grid_sz = metrics.grid_for(win_w, win_h - tinyterm.session.TAB_BAR_H_PT)
 
         let session = tinyterm.session.TerminalSession.new(grid_sz.rows, grid_sz.cols)
-        session.set_measured_metrics(metrics, tinyterm.session.DEFAULT_FONT_PT)
+        session.set_measured_metrics(metrics, font_pt)
         let app = BloodyApp {
             session: move session,
+            config: move config,
+            notice: if config_ok { "" } else { "config.json has an error, using defaults" },
             pending_msg: .None,
         }
         let ptys: Vec<ui.terminal.LocalSession> = Vec.new_linear<ui.terminal.LocalSession>()
         defer close_all_ptys(move ptys)
 
-        let (sh_prog, sh_args) = tinyterm.session.default_shell_cmd()
-        if !spawn_live_tab(mut app, mut ptys, "PowerShell", sh_prog, sh_args.view_of(), .None) {
-            return 1u8
-        }
-        sync_window_title(app, sh)
+        apply_look(mut app, sh)
+        launch_cmd(mut app, mut ptys, .None)
 
         let ev_buf = Vec.filled(64u64, ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0i32, b: 0i32, t_ns: 0u64 })
         let scratch = std.bytes.Bytes.with_capacity(65536u64)
@@ -325,33 +418,41 @@ pub fn main() -> u8 {
         let ptr_y: f32 = 0.0
         let cur_w: f32 = win_w
         let cur_h: f32 = win_h
+        // What the window last showed, to notice focus, layout and title changes in one place.
+        let shown_id: u64 = 0u64
+        let shown_title = ""
+        let shown_panes: u64 = 0u64
+        let shown_layout: tinyterm.session.Layout = .Tabs
+        app.session.view_w = win_w
+        app.session.view_h = win_h - tinyterm.session.TAB_BAR_H_PT
 
-        while sh.is_open() && app.session.tabs.len() > 0u64 {
+        while sh.is_open() {
             let now_ns = std.perf.now_ns()
             let any_dirty = false
 
-            // 1. Poll all live ConPTY sessions
-            for i in 0u64..app.session.tabs.len() {
-                if app.session.tabs[i].alive && i < ptys.len() {
-                    scratch.clear()
-                    let polled = ptys[i].poll_read(mut scratch) catch {
-                        _e => ui.terminal.PollRead.Eof
-                    }
-                    match polled {
-                        .Ready(n) => {
-                            if n > 0u64 {
-                                let acts: Vec<ui.terminal.PaneAction> = []
-                                app.session.feed_tab(i, scratch.view_of(), now_ns, mut acts)
-                                drain_pane_actions(mut app, mut ptys, i, mut sh, mut acts)
-                                if i == app.session.active { any_dirty = true }
-                            }
-                        }
-                        .Eof => {
-                            app.session.tabs[i].alive = false
-                        }
-                        .Pending => {}
-                    }
+            // 1. Poll all live ConPTY sessions; a pane closes when its program exits
+            let ended: Option<u64> = .None
+            for i in 0u64..app.session.panes.len() {
+                scratch.clear()
+                let polled = ptys[i].poll_read(mut scratch) catch {
+                    _e => ui.terminal.PollRead.Eof
                 }
+                match polled {
+                    .Ready(n) => {
+                        if n > 0u64 {
+                            let acts: Vec<ui.terminal.PaneAction> = []
+                            app.session.feed_pane(i, scratch.view_of(), now_ns, mut acts)
+                            drain_pane_actions(mut app, mut ptys, i, mut sh, mut acts)
+                            if app.session.is_visible(i) { any_dirty = true }
+                        }
+                    }
+                    .Eof => { ended = .Some(i) }
+                    .Pending => {}
+                }
+            }
+            if ended is .Some(i) {
+                close_live_pane(mut app, mut ptys, i)
+                any_dirty = true
             }
 
             // 2. Poll native window events (16ms idle wait keeps idle CPU near 0%)
@@ -376,41 +477,35 @@ pub fn main() -> u8 {
                     ptr_y = (ev.b.to_f64() / 16.0).to_f32()
                 }
 
-                // Intercept app-level tab / agent / zoom shortcuts on key-down
+                // Windows can bring its own backdrop back while the window is inactive.
+                if ev.kind == ui.engine.EV_FOCUS && app.session.bg_alpha < 1.0 {
+                    let _ = Win.see_through(sh.host_handle(), 1i32)
+                }
+
+                // Intercept app-level tab / split / zoom shortcuts on key-down
                 if ev.kind == 7u32 {
                     let mods = ui.terminal.mods_from_host_for(ev.mods, .Other)
                     if ui.terminal.key_from_host(ev.a, mods) is .Some(key) {
                         if tinyterm.session.match_shortcut(key, mods) is .Some(sc) {
+                            let handled = true
                             match sc {
-                                .NewShellTab => {
-                                    let (p, a) = tinyterm.session.default_shell_cmd()
-                                    let _ = spawn_live_tab(mut app, mut ptys, "PowerShell", p, a.view_of(), .None)
-                                    sync_window_title(app, sh)
-                                }
-                                .CloseActiveTab => {
+                                .NewShellTab => launch_cmd(mut app, mut ptys, .None)
+                                .ClosePane => {
                                     let ai = app.session.active
-                                    close_live_tab(mut app, mut ptys, ai)
-                                    if app.session.tabs.len() > 0u64 {
-                                        sync_window_title(app, sh)
-                                    }
+                                    close_live_pane(mut app, mut ptys, ai)
                                 }
-                                .NextTab => {
-                                    app.session.next_tab()
-                                    sync_window_title(app, sh)
+                                // With every terminal on screen, a new one simply joins them.
+                                .Split(dir) => launch_cmd(mut app, mut ptys, if app.session.layout == .Tabs { .Some(dir) } else { .None })
+                                // With no pane that way the key goes to the program (Alt+Left etc).
+                                .FocusPane(dir) => { handled = app.session.focus_dir(dir) }
+                                .Paste => {
+                                    let to = app.session.active
+                                    let pacts: Vec<ui.terminal.PaneAction> = [.RequestPaste]
+                                    if app.session.panes.len() > 0u64 { drain_pane_actions(mut app, mut ptys, to, mut sh, mut pacts) }
                                 }
-                                .PrevTab => {
-                                    app.session.prev_tab()
-                                    sync_window_title(app, sh)
-                                }
-                                .SelectTab(idx) => {
-                                    if app.session.switch_tab(idx) {
-                                        sync_window_title(app, sh)
-                                    }
-                                }
-                                .LaunchAgent(kind) => {
-                                    launch_agent_by_id(mut app, mut ptys, kind)
-                                    sync_window_title(app, sh)
-                                }
+                                .NextTab => app.session.next_tab()
+                                .PrevTab => app.session.prev_tab()
+                                .SelectTab(n) => { let _ = app.session.switch_tab(n) }
                                 .ZoomIn => {
                                     let pt = tinyterm.session.clamp_font_pt(app.session.font_size_pt, 1.0)
                                     apply_font_zoom(mut app, mut ptys, mut sh, pt, cur_w, cur_h, ev.t_ns)
@@ -423,33 +518,69 @@ pub fn main() -> u8 {
                                     apply_font_zoom(mut app, mut ptys, mut sh, tinyterm.session.DEFAULT_FONT_PT, cur_w, cur_h, ev.t_ns)
                                 }
                             }
-                            any_dirty = true
-                            continue
+                            if handled {
+                                any_dirty = true
+                                continue
+                            }
                         }
                     }
                 }
 
-                // Route tab-bar clicks through ui.Scene
-                if (ev.kind == 4u32 || ev.kind == 5u32 || ev.kind == 3u32) && ptr_y < tinyterm.session.TAB_BAR_H_PT {
+                // Route clicks on the tab bar and the empty screen through ui.Scene
+                let is_pointer = ev.kind == 4u32 || ev.kind == 5u32 || ev.kind == 3u32
+                if is_pointer && (ptr_y < tinyterm.session.TAB_BAR_H_PT || app.session.panes.len() == 0u64) {
                     let _ = sh.route_event(ev, mut scene, mut app)
                     any_dirty = true
                     continue
                 }
 
-                // Translate pane input and feed active tab (keyboard, clipboard, SGR mouse, scrollback)
-                if app.session.tabs.len() > 0u64 {
-                    let p_y = if ptr_y > tinyterm.session.TAB_BAR_H_PT { ptr_y - tinyterm.session.TAB_BAR_H_PT } else { 0.0 }
+                // Translate pane input and feed it (keyboard, clipboard, SGR mouse, scrollback)
+                if app.session.panes.len() > 0u64 {
+                    let bar = tinyterm.session.TAB_BAR_H_PT
+                    let under = app.session.pane_at(ptr_x, ptr_y - bar)
+                    if ev.kind == ui.engine.EV_DOWN && under is .Some(hit) {
+                        app.session.focus(hit)
+                    }
+                    // Right-click copies the selection if there is one, otherwise pastes. Programs never
+                    // see it, so it works the same inside agents that track the mouse.
+                    let is_button = ev.kind == ui.engine.EV_DOWN || ev.kind == ui.engine.EV_UP
+                    if is_button && ui.engine.button_from_mods(ev.mods) is .Right {
+                        if ev.kind == ui.engine.EV_DOWN {
+                            let to = app.session.active
+                            let racts: Vec<ui.terminal.PaneAction> = []
+                            if app.session.panes[to].pane.selection.is_some() {
+                                app.session.handle_input(to, .Copy, ev.t_ns, mut racts)
+                                app.session.panes[to].pane.term.clear_selection()
+                                app.session.panes[to].pane.selection = .None
+                                app.session.panes[to].pane.sel_line_range = .None
+                                app.session.panes[to].pane.dirty = true
+                            } else {
+                                racts.push(.RequestPaste)
+                            }
+                            drain_pane_actions(mut app, mut ptys, to, mut sh, mut racts)
+                        }
+                        any_dirty = true
+                        continue
+                    }
+                    // The wheel scrolls the pane under the pointer; everything else is for the active one.
+                    let active_i = app.session.active
+                    let to = if ev.kind == ui.engine.EV_SCROLL { under ?? active_i } else { active_i }
+                    let px = app.session.pane_px(to)
+                    let local = if is_pointer {
+                        ui.engine.HostEvent { a: ev.a - (px.x * 16.0).to_i32(), b: ev.b - ((px.y + bar) * 16.0).to_i32(), ..ev }
+                    } else {
+                        ev
+                    }
                     let ctx = ui.terminal.InputContext {
                         overlay_open: false,
-                        has_selection: app.session.tabs[app.session.active].pane.selection.is_some(),
+                        has_selection: app.session.panes[to].pane.selection.is_some(),
                         platform: .Other,
                     }
-                    let sz = vt.GridSize { rows: app.session.rows, cols: app.session.cols }
-                    if ui.terminal.translate_host_event(ev, app.session.metrics, sz, ptr_x, p_y, ctx, "", mut tracker) is .Some(pi) {
+                    let sz = app.session.metrics.grid_for(px.w, px.h)
+                    if ui.terminal.translate_host_event(local, app.session.metrics, sz, ptr_x - px.x, ptr_y - bar - px.y, ctx, "", mut tracker) is .Some(pi) {
                         let iacts: Vec<ui.terminal.PaneAction> = []
-                        app.session.handle_active_input(pi, ev.t_ns, mut iacts)
-                        let active_i = app.session.active
-                        drain_pane_actions(mut app, mut ptys, active_i, mut sh, mut iacts)
+                        app.session.handle_input(to, pi, ev.t_ns, mut iacts)
+                        drain_pane_actions(mut app, mut ptys, to, mut sh, mut iacts)
                         any_dirty = true
                     }
                 }
@@ -458,43 +589,66 @@ pub fn main() -> u8 {
             // 3. Handle tab-bar UI actions
             if app.pending_msg is .Some(msg) {
                 app.pending_msg = .None
+                any_dirty = true
                 match msg {
-                    .Noop => {}
-                    .NewShellTab => {
-                        let (p, a) = tinyterm.session.default_shell_cmd()
-                        let _ = spawn_live_tab(mut app, mut ptys, "PowerShell", p, a.view_of(), .None)
-                        sync_window_title(app, sh)
-                        any_dirty = true
+                    .NewShellTab => launch_cmd(mut app, mut ptys, .None)
+                    .NewPowerShellTab => {
+                        let (p, a) = tinyterm.session.powershell_cmd()
+                        spawn_live(mut app, mut ptys, "PowerShell", p, a.view_of(), .None, .None)
                     }
-                    .LaunchAgent(kind) => {
-                        launch_agent_by_id(mut app, mut ptys, kind)
-                        sync_window_title(app, sh)
-                        any_dirty = true
+                    .SelectTab(id) => {
+                        if app.session.tab_pane(id) is .Some(i) { app.session.focus(i) }
                     }
-                    .SelectTab(idx) => {
-                        if app.session.switch_tab(idx) {
-                            sync_window_title(app, sh)
-                            any_dirty = true
+                    .CloseTab(id) => {
+                        while app.session.tab_pane(id) is .Some(i) {
+                            close_live_pane(mut app, mut ptys, i)
                         }
                     }
-                    .CloseTab(idx) => {
-                        close_live_tab(mut app, mut ptys, idx)
-                        if app.session.tabs.len() > 0u64 {
-                            sync_window_title(app, sh)
-                        }
-                        any_dirty = true
+                    .SetLayout(l) => { app.session.layout = l }
+                    .SetTransparent(on) => {
+                        app.config.transparent = on
+                        apply_look(mut app, sh)
+                        // A broken file is the user's to fix; do not write over it.
+                        if config_ok { tinyterm.config.save(config_path, app.config) }
                     }
                 }
             }
 
-            // 4. Tick active pane & present frame
-            if app.session.tabs.len() > 0u64 {
+            // Follow focus, layout and title changes from any of the steps above
+            let n_panes = app.session.panes.len()
+            let active_id = if n_panes > 0u64 { app.session.panes[app.session.active].id } else { 0u64 }
+            let relayout = n_panes != shown_panes || app.session.layout != shown_layout
+            if active_id != shown_id || relayout {
+                if relayout {
+                    apply_viewport_resize(mut app, mut ptys, mut sh, cur_w, cur_h, now_ns)
+                }
+                for i in 0u64..n_panes {
+                    let is_active = i == app.session.active
+                    app.session.panes[i].pane.dim_alpha = if is_active { 0.0 } else { 0.25 }
+                    if is_active || app.session.panes[i].id == shown_id {
+                        let facts: Vec<ui.terminal.PaneAction> = []
+                        app.session.handle_input(i, .Focus(is_active), now_ns, mut facts)
+                        drain_pane_actions(mut app, mut ptys, i, mut sh, mut facts)
+                    }
+                }
+                shown_id = active_id
+                shown_panes = n_panes
+                shown_layout = app.session.layout
+                any_dirty = true
+            }
+            let title = app.session.active_title()
+            if title != shown_title {
+                let _ = sh.set_title(if n_panes > 0u64 { "Bloody - $title" } else { "Bloody" })
+                shown_title = title
+            }
+
+            // 4. Tick all panes & present frame
+            for i in 0u64..app.session.panes.len() {
                 let tacts: Vec<ui.terminal.PaneAction> = []
-                app.session.tick_active(now_ns, mut tacts)
-                let active_i = app.session.active
-                drain_pane_actions(mut app, mut ptys, active_i, mut sh, mut tacts)
-                if app.session.tabs[active_i].pane.has_pending_media_sync() {
-                    app.session.tabs[active_i].pane.sync_gpu_media(mut sh)
+                app.session.tick_pane(i, now_ns, mut tacts)
+                drain_pane_actions(mut app, mut ptys, i, mut sh, mut tacts)
+                if app.session.is_visible(i) && app.session.panes[i].pane.has_pending_media_sync() {
+                    app.session.panes[i].pane.sync_gpu_media(mut sh)
                 }
             }
 
