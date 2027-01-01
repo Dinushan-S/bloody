@@ -253,15 +253,17 @@ pub fn TerminalSession.handle_active_input(
     s.tabs[s.active].pane.handle_input(input, now_ns, mut actions)
 }
 
-pub fn TerminalSession.tick_active(
+/// Call for every tab, not just the active one: ticking is what compresses idle scrollback.
+pub fn TerminalSession.tick_tab(
     mut s: TerminalSession,
+    idx: u64,
     now_ns: u64,
     mut actions: Vec<ui.terminal.PaneAction>,
 ) {
-    if s.tabs.len() == 0u64 {
+    if idx >= s.tabs.len() {
         return
     }
-    s.tabs[s.active].pane.tick(now_ns, mut actions)
+    s.tabs[idx].pane.tick(now_ns, mut actions)
 }
 
 pub fn TerminalSession.active_title(s: TerminalSession) -> str {
@@ -296,8 +298,8 @@ pub fn TerminalSession.active_scrollback_len(s: TerminalSession) -> u64 {
     s.tabs[s.active].pane.term.scrollback_len()
 }
 
-/// Resolves the default Windows shell program and args (`pwsh` -> `powershell` -> `cmd`).
-pub fn default_shell_cmd() -> (str, Vec<str>) needs { std.sys.Env, std.sys.Fs } {
+/// Resolves the PowerShell program and args for the `pws` button (`pwsh` -> `powershell` -> `cmd`).
+pub fn powershell_cmd() -> (str, Vec<str>) needs { std.sys.Env, std.sys.Fs } {
     let pwsh_paths: Vec<str> = [
         "C:\\Program Files\\PowerShell\\7\\pwsh.exe",
         "C:\\Program Files\\PowerShell\\7-preview\\pwsh.exe",

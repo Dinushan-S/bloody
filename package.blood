@@ -2,7 +2,7 @@ Package {
     name: "tinyterm"
     version: "0.1.0"
     entry: "tinyterm.main.main"
-    ffi: Ffi {}
+    ffi: Ffi { symbols: ["SetEnvironmentVariableA"] }
     windows: Windows {
         product: "TinyTerm"
         description: "Lightweight multi-tab Windows terminal for AI coding agents"

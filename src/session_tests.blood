@@ -257,3 +257,21 @@ test "ticket05_sgr_mouse_and_font_zoom" {
     assert(s.tabs[0u64].pane.metrics == custom)
     assert(s.tabs[1u64].pane.metrics == custom)
 }
+
+test "idle background tab compresses its scrollback" {
+    let s = TerminalSession.new(24u64, 80u64)
+    let _ = s.open_tab("background")
+    let _ = s.open_tab("active")
+    assert(s.active == 1u64)
+    let acts: Vec<ui.terminal.PaneAction> = []
+    for i in 0u64..4000u64 {
+        let line = std.bytes.of_str("line $i of some agent output\r\n")
+        s.feed_tab(0u64, line.view_of(), 1u64, mut acts)
+    }
+    let pages: u64 = 0u64
+    for t in 0u64..20u64 {
+        s.tick_tab(0u64, 4_000_000_000u64 + t * 20_000_000u64, mut acts)
+        pages += s.tabs[0u64].pane.last_tick_compressed_pages()
+    }
+    assert(pages > 0u64)
+}
