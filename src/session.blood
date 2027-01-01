@@ -305,11 +305,7 @@ pub fn default_shell_cmd() -> (str, Vec<str>) needs { std.sys.Env, std.sys.Fs } 
     ("C:\\Windows\\System32\\cmd.exe", [])
 }
 
-/// Builds a PowerShell `-NoExit` command so Windows PATH/npm shims resolve for AI agents.
-pub fn agent_shell_cmd(agent_name: str) -> (str, Vec<str>) needs { std.sys.Env, std.sys.Fs } {
-    let (sh, _base_args) = default_shell_cmd()
-    if sh.ends_with("cmd.exe") {
-        return (sh, ["/k", agent_name.clone()])
-    }
-    (sh, ["-NoLogo", "-NoExit", "-Command", agent_name.clone()])
+/// Launches AI agents via lightweight `cmd.exe` (~4 MB vs ~70 MB PowerShell) with UTF-8 enabled.
+pub fn agent_shell_cmd(agent_name: str) -> (str, Vec<str>) {
+    ("C:\\Windows\\System32\\cmd.exe", ["/k", "chcp 65001>nul && $agent_name"])
 }

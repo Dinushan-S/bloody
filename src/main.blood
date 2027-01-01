@@ -92,12 +92,13 @@ priv fn spawn_live_tab(
     label: str,
     program: str,
     args: [str],
+    raw_win_args: Option<str>,
 ) -> bool needs { pty.PtySys, std.os.Libc } {
     if app.session.tabs.len() >= tinyterm.session.MAX_TABS {
         return false
     }
     let size = vt.GridSize { rows: app.session.rows, cols: app.session.cols }
-    let sess = ui.terminal.LocalSession.spawn(program, args, ".", size) catch {
+    let sess = ui.terminal.LocalSession.spawn(program, args, ".", size, raw_win_args) catch {
         _e => {
             return false
         }
@@ -223,7 +224,7 @@ priv fn launch_agent_by_id(
     mut app: BloodyApp,
     mut ptys: Vec<ui.terminal.LocalSession>,
     kind: u8,
-) needs { std.sys.Env, std.sys.Fs, pty.PtySys, std.os.Libc } {
+) needs { pty.PtySys, std.os.Libc } {
     let name = match kind {
         1u8 => "claude"
         2u8 => "codex"
@@ -231,7 +232,8 @@ priv fn launch_agent_by_id(
         _ => "agy"
     }
     let (p, a) = tinyterm.session.agent_shell_cmd(name)
-    let _ = spawn_live_tab(mut app, mut ptys, name, p, a.view_of())
+    let raw = "/k chcp 65001>nul && $name"
+    let _ = spawn_live_tab(mut app, mut ptys, name, p, a.view_of(), .Some(raw))
 }
 
 pub fn main() -> u8 {
@@ -262,7 +264,7 @@ pub fn main() -> u8 {
         defer close_all_ptys(move ptys)
 
         let (sh_prog, sh_args) = tinyterm.session.default_shell_cmd()
-        if !spawn_live_tab(mut app, mut ptys, "PowerShell", sh_prog, sh_args.view_of()) {
+        if !spawn_live_tab(mut app, mut ptys, "PowerShell", sh_prog, sh_args.view_of(), .None) {
             return 1u8
         }
         sync_window_title(app, sh)
@@ -333,7 +335,7 @@ pub fn main() -> u8 {
                             match sc {
                                 .NewShellTab => {
                                     let (p, a) = tinyterm.session.default_shell_cmd()
-                                    let _ = spawn_live_tab(mut app, mut ptys, "PowerShell", p, a.view_of())
+                                    let _ = spawn_live_tab(mut app, mut ptys, "PowerShell", p, a.view_of(), .None)
                                     sync_window_title(app, sh)
                                 }
                                 .CloseActiveTab => {
@@ -412,7 +414,7 @@ pub fn main() -> u8 {
                     .Noop => {}
                     .NewShellTab => {
                         let (p, a) = tinyterm.session.default_shell_cmd()
-                        let _ = spawn_live_tab(mut app, mut ptys, "PowerShell", p, a.view_of())
+                        let _ = spawn_live_tab(mut app, mut ptys, "PowerShell", p, a.view_of(), .None)
                         sync_window_title(app, sh)
                         any_dirty = true
                     }
