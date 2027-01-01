@@ -323,7 +323,7 @@ priv fn drain_pane_actions(
             .RequestPaste => {
                 if clipboard_text(sh) is .Some(clip) {
                     let paste_acts: Vec<ui.terminal.PaneAction> = []
-                    app.session.handle_input(pane_idx, .Paste(clip), std.perf.now_ns(), mut paste_acts)
+                    app.session.paste(pane_idx, clip, std.perf.now_ns(), mut paste_acts)
                     for pa in move paste_acts {
                         if move pa is .SendBytes(pb) {
                             if pane_idx < ptys.len() {
@@ -423,6 +423,8 @@ pub fn main() -> u8 {
         let shown_title = ""
         let shown_panes: u64 = 0u64
         let shown_layout: bloody.session.Layout = .Tabs
+        // The border being dragged.
+        let dragged: Option<bloody.session.Divider> = .None
         app.session.view_w = win_w
         app.session.view_h = win_h - bloody.session.TAB_BAR_H_PT
 
@@ -526,6 +528,32 @@ pub fn main() -> u8 {
                     }
                 }
 
+                // Drag the borders between panes
+                let pane_y = ptr_y - bloody.session.TAB_BAR_H_PT
+                if dragged is .Some(d) {
+                    if ev.kind == ui.engine.EV_MOVE {
+                        dragged = app.session.move_divider(d, ptr_x, pane_y)
+                        apply_viewport_resize(mut app, mut ptys, mut sh, cur_w, cur_h, ev.t_ns)
+                        any_dirty = true
+                        continue
+                    }
+                    if ev.kind == ui.engine.EV_BLUR { dragged = .None }
+                    if ev.kind == ui.engine.EV_UP {
+                        dragged = .None
+                        continue
+                    }
+                } else if ev.kind == ui.engine.EV_MOVE || ev.kind == ui.engine.EV_DOWN {
+                    let over = app.session.divider_at(ptr_x, pane_y)
+                    let _ = sh.set_cursor(match over {
+                        .Some(d) => if d.upright { ui.PointerCursor.ResizeEW } else { ui.PointerCursor.ResizeNS }
+                        .None => ui.PointerCursor.Default
+                    })
+                    if ev.kind == ui.engine.EV_DOWN && over.is_some() && ui.engine.button_from_mods(ev.mods) is .Left {
+                        dragged = over
+                        continue
+                    }
+                }
+
                 // Route clicks on the tab bar and the empty screen through ui.Scene
                 let is_pointer = ev.kind == 4u32 || ev.kind == 5u32 || ev.kind == 3u32
                 if is_pointer && (ptr_y < bloody.session.TAB_BAR_H_PT || app.session.panes.len() == 0u64) {
@@ -616,6 +644,8 @@ pub fn main() -> u8 {
 
             // Follow focus, layout and title changes from any of the steps above
             let n_panes = app.session.panes.len()
+            // The window goes with its last terminal.
+            if n_panes == 0u64 && shown_panes > 0u64 { break }
             let active_id = if n_panes > 0u64 { app.session.panes[app.session.active].id } else { 0u64 }
             let relayout = n_panes != shown_panes || app.session.layout != shown_layout
             if active_id != shown_id || relayout {
