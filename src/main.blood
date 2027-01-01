@@ -140,6 +140,35 @@ priv fn close_all_ptys(move ptys: Vec<ui.terminal.LocalSession>) needs { pty.Pty
     }
 }
 
+priv fn measure_mono_metrics(sh: ui.Window, font_pt: f32) -> ui.terminal.CellMetrics needs { ui.WindowHost } {
+    let base = ui.terminal.CellMetrics.default_mono()
+    let ratio = font_pt / tinyterm.session.DEFAULT_FONT_PT
+    let w16 = sh.measure_text("MMMMMMMMMMMMMMMM", font_pt, ui.FACE_MONO, "")
+    let cell_w = if w16 > 16.0 { w16 / 16.0 } else { base.cell_w * ratio }
+    if sh.font_metrics(font_pt, ui.FACE_MONO) is .Some(fm) {
+        let raw_h = fm.ascent + fm.descent + fm.leading
+        let cell_h = if raw_h > font_pt { raw_h } else { font_pt * 1.35 }
+        return ui.terminal.CellMetrics {
+            cell_w: cell_w,
+            cell_h: cell_h,
+            ascent: fm.ascent,
+            descent: fm.descent,
+            pad_x: base.pad_x,
+            pad_y: base.pad_y,
+            scale_factor: base.scale_factor,
+        }
+    }
+    ui.terminal.CellMetrics {
+        cell_w: cell_w,
+        cell_h: base.cell_h * ratio,
+        ascent: base.ascent * ratio,
+        descent: base.descent * ratio,
+        pad_x: base.pad_x,
+        pad_y: base.pad_y,
+        scale_factor: base.scale_factor,
+    }
+}
+
 priv fn sync_window_title(app: BloodyApp, sh: ui.Window) needs { ui.WindowHost } {
     let t = app.session.active_title()
     let _ = sh.set_title("Bloody - $t")
@@ -253,11 +282,13 @@ pub fn main() -> u8 {
         defer sh.close()
 
         let scene = ui.Scene.open<AppMsg>(4096u64, win_w, win_h)
-        let metrics = ui.terminal.CellMetrics.default_mono()
+        let metrics = measure_mono_metrics(sh, tinyterm.session.DEFAULT_FONT_PT)
         let grid_sz = metrics.grid_for(win_w, win_h - tinyterm.session.TAB_BAR_H_PT)
 
+        let session = tinyterm.session.TerminalSession.new(grid_sz.rows, grid_sz.cols)
+        session.set_measured_metrics(metrics, tinyterm.session.DEFAULT_FONT_PT)
         let app = BloodyApp {
-            session: tinyterm.session.TerminalSession.new(grid_sz.rows, grid_sz.cols),
+            session: move session,
             pending_msg: .None,
         }
         let ptys: Vec<ui.terminal.LocalSession> = Vec.new_linear<ui.terminal.LocalSession>()
@@ -363,15 +394,21 @@ pub fn main() -> u8 {
                                     sync_window_title(app, sh)
                                 }
                                 .ZoomIn => {
-                                    let _ = app.session.adjust_font(1.0)
+                                    let pt = app.session.adjust_font(1.0)
+                                    let m = measure_mono_metrics(sh, pt)
+                                    app.session.set_measured_metrics(m, pt)
                                     apply_viewport_resize(mut app, mut ptys, mut sh, cur_w, cur_h, ev.t_ns)
                                 }
                                 .ZoomOut => {
-                                    let _ = app.session.adjust_font(-1.0)
+                                    let pt = app.session.adjust_font(-1.0)
+                                    let m = measure_mono_metrics(sh, pt)
+                                    app.session.set_measured_metrics(m, pt)
                                     apply_viewport_resize(mut app, mut ptys, mut sh, cur_w, cur_h, ev.t_ns)
                                 }
                                 .ZoomReset => {
-                                    let _ = app.session.reset_font()
+                                    let pt = app.session.reset_font()
+                                    let m = measure_mono_metrics(sh, pt)
+                                    app.session.set_measured_metrics(m, pt)
                                     apply_viewport_resize(mut app, mut ptys, mut sh, cur_w, cur_h, ev.t_ns)
                                 }
                             }

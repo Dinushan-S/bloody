@@ -185,6 +185,18 @@ pub fn TerminalSession.prev_tab(mut s: TerminalSession) {
     }
 }
 
+pub fn TerminalSession.set_measured_metrics(
+    mut s: TerminalSession,
+    metrics: ui.terminal.CellMetrics,
+    font_pt: f32,
+) {
+    s.font_size_pt = font_pt
+    s.metrics = metrics
+    for i in 0u64..s.tabs.len() {
+        s.tabs[i].pane.set_metrics(metrics, font_pt)
+    }
+}
+
 pub fn TerminalSession.adjust_font(mut s: TerminalSession, delta_pt: f32) -> f32 {
     let next = s.font_size_pt + delta_pt
     let clamped = if next < MIN_FONT_PT {

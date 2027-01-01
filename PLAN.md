@@ -73,3 +73,11 @@ flowchart TD
 1. Launch `tinyterm.exe` and check RAM: `Get-Process tinyterm | Select WorkingSet64`.
 2. Open multiple tabs (`Ctrl+Shift+T`), run PowerShell and an AI agent (`claude`/`codex`/`opencode`/`agy`), verify colors, typing, scrolling, resize, and paste.
 3. Close tabs (`Ctrl+Shift+W`) and confirm zero leftover shell/`conhost.exe` processes.
+
+---
+
+## Phase 2 Roadmap
+- **Clipboard Image Paste:** Detect bitmap/PNG images on the Windows clipboard on `Ctrl+Shift+V` / `Ctrl+V`, save to a temporary PNG file (or emit image paste sequence/path) so users can paste screenshots directly into AI agents (`claude`, `codex`, `opencode`, `agy`).
+- **Split Panes:** Horizontal/vertical pane splits within a single tab.
+- **Config File:** Persistent `toml`/`json` config for themes, fonts, shell presets, and keybindings.
+- **Idle Memory Optimization:** Wire `WorkspaceManager` background tab LRU compression/detach.

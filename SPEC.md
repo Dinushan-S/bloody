@@ -62,6 +62,7 @@ Build **TinyTerm**, a native x86_64 Windows multi-tab terminal emulator written 
 ## Out of Scope
 
 - Split panes within a single tab (deferred to Phase 2).
+- Clipboard image paste (pasting screenshots/images from the Windows clipboard directly into AI agents — deferred to Phase 2).
 - Persistent user configuration file (`toml`/`json`) and custom theme editor (deferred to Phase 2).
 - Session detachment/reattachment across process restarts (daemon mode).
 - Terminal image protocols (Sixel, Kitty graphics protocol) and ligature shaping.
