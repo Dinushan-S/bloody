@@ -21,6 +21,7 @@ pub enum ShortcutAction {
     ClosePane
     Split(Dir)
     FocusPane(Dir)
+    Paste
     NextTab
     PrevTab
     SelectTab(u64)
@@ -62,6 +63,8 @@ pub fn match_shortcut(key: vt.Key, mods: vt.KeyMods) -> Option<ShortcutAction> {
     if !mods.shift && !mods.alt {
         return match key {
             .Tab => .Some(.NextTab)
+            // Also what the Win+V clipboard history presses to paste.
+            .Char(0x56u32) | .Char(0x76u32) => .Some(.Paste)
             .Char(0x31u32) => .Some(.SelectTab(0u64))
             .Char(0x32u32) => .Some(.SelectTab(1u64))
             .Char(0x33u32) => .Some(.SelectTab(2u64))

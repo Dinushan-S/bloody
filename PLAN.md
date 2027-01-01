@@ -77,7 +77,7 @@ flowchart TD
 ---
 
 ## Phase 2 Roadmap
-- **Clipboard Image Paste (done):** `Ctrl+Shift+V` with an image on the clipboard saves it as `%TEMP%\bloody-<time>.png` and types the path. Text on the clipboard wins when both are there.
+- **Clipboard Image Paste (done):** `Ctrl+V`, `Ctrl+Shift+V`, right-click or Win+V with an image on the clipboard saves it as `%TEMP%\bloody-<time>.png` and types the path. Text on the clipboard wins when both are there.
 - **Split Panes (done):** `Alt+Shift+Plus` splits right, `Alt+Shift+Minus` splits down, `Alt+Arrow` or a click moves between panes, `Ctrl+Shift+W` closes one. Not done: dragging the divider.
 - **Config File (done for themes):** `%APPDATA%\Bloody\config.json` has `theme` (`dark`/`light`), `transparent`, `opacity`, `font_size` and `colors` (`#RRGGBB`; empty keeps the theme's colour). Read at start. Not done: font family, shell presets, keybindings.
 - **Idle Memory Optimization (done by compression):** every pane is ticked, which compresses idle scrollback. `WorkspaceManager` detach is not used: a detached local shell cannot receive output, so text would be lost.

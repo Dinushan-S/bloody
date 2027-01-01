@@ -481,6 +481,11 @@ pub fn main() -> u8 {
                                 .Split(dir) => launch_cmd(mut app, mut ptys, .Some(dir))
                                 // With no pane that way the key goes to the program (Alt+Left etc).
                                 .FocusPane(dir) => { handled = app.session.focus_dir(dir) }
+                                .Paste => {
+                                    let to = app.session.active
+                                    let pacts: Vec<ui.terminal.PaneAction> = [.RequestPaste]
+                                    if app.session.panes.len() > 0u64 { drain_pane_actions(mut app, mut ptys, to, mut sh, mut pacts) }
+                                }
                                 .NextTab => app.session.next_tab()
                                 .PrevTab => app.session.prev_tab()
                                 .SelectTab(n) => { let _ = app.session.switch_tab(n) }
@@ -518,6 +523,27 @@ pub fn main() -> u8 {
                     let under = app.session.pane_at(ptr_x, ptr_y - bar)
                     if ev.kind == ui.engine.EV_DOWN && under is .Some(hit) {
                         app.session.focus(hit)
+                    }
+                    // Right-click copies the selection if there is one, otherwise pastes. Programs never
+                    // see it, so it works the same inside agents that track the mouse.
+                    let is_button = ev.kind == ui.engine.EV_DOWN || ev.kind == ui.engine.EV_UP
+                    if is_button && ui.engine.button_from_mods(ev.mods) is .Right {
+                        if ev.kind == ui.engine.EV_DOWN {
+                            let to = app.session.active
+                            let racts: Vec<ui.terminal.PaneAction> = []
+                            if app.session.panes[to].pane.selection.is_some() {
+                                app.session.handle_input(to, .Copy, ev.t_ns, mut racts)
+                                app.session.panes[to].pane.term.clear_selection()
+                                app.session.panes[to].pane.selection = .None
+                                app.session.panes[to].pane.sel_line_range = .None
+                                app.session.panes[to].pane.dirty = true
+                            } else {
+                                racts.push(.RequestPaste)
+                            }
+                            drain_pane_actions(mut app, mut ptys, to, mut sh, mut racts)
+                        }
+                        any_dirty = true
+                        continue
                     }
                     // The wheel scrolls the pane under the pointer; everything else is for the active one.
                     let active_i = app.session.active

@@ -326,6 +326,8 @@ test "split and pane focus shortcuts" {
     assert(match_shortcut(.Char(0x5Fu32), alt_shift) == .Some(.Split(.Down)))
     assert(match_shortcut(.Left, alt) == .Some(.FocusPane(.Left)))
     assert(match_shortcut(.Left, vt.KeyMods {}) == .None)
+    assert(match_shortcut(.Char(0x76u32), vt.KeyMods { ctrl: true }) == .Some(.Paste))
+    assert(match_shortcut(.Char(0x76u32), vt.KeyMods {}) == .None)
 }
 
 test "tab names are short" {
